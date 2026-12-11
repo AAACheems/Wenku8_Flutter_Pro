@@ -69,6 +69,11 @@ abstract final class NativeEffects {
     );
     ui.FragmentProgram? glassProgram;
     try {
+      // The legacy glass shader is no longer shipped: the liquid glass
+      // migration moved that surface onto liquid_glass_widgets and dropped the
+      // asset from pubspec. This load therefore always fails, which is
+      // expected: the EASY_LIQUID_GLASS=false diagnostic path then falls back
+      // to the plain BackdropFilter branch in _buildEffect.
       glassProgram = await ui.FragmentProgram.fromAsset(
         'shaders/analytic_glass.frag',
       );

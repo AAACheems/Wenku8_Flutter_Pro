@@ -23,9 +23,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.41.5'
@@ -73,8 +70,6 @@ jobs:
       - run: flutter analyze
       - run: flutter test
       - run: python3 -m unittest discover -s tools -p 'test_*.py'
-      - name: Update gateway tests
-        run: node --test tools/update-mirror/worker.test.mjs tools/content-gateway/worker.test.mjs
       - name: Supply private API runtime for official APKs
         env:
           API_RUNTIME_URL: ${{ secrets.WENKU8_API_RUNTIME_URL }}

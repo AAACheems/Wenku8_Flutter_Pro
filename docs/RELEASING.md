@@ -41,7 +41,7 @@ cd android
 
 未配置签名时输出为本地预览包，使用调试证书。正式分发前，在本机创建 `android/key.properties`，设置 `storeFile`（相对于 android 的路径或绝对路径）、`storePassword`、`keyAlias`、`keyPassword`，使用自己的签名证书。密钥文件和 keystore 已加入忽略规则，不要上传。
 
-同一包名的后续升级必须使用同一签名证书。当前包名为 `org.mewx.wenku8_flutter`；修改包名会创建独立应用，不能直接沿用原应用的数据。
+同一包名的后续升级必须使用同一签名证书。当前包名为 `org.mewx.wenku8_flutter.re`；修改包名会创建独立应用，不能直接沿用原应用的数据。
 
 自动化检查验证代码和预览构建；实际联网、系统语音、锁屏媒体控件和不同 Android 系统的显示效果仍需对应设备验收。
 

@@ -16,7 +16,7 @@ FILES = (
     "tools/provision_api_runtime.py", "tools/test_provision_api_runtime.py",
     "tools/create_update_fixtures.py",
 )
-DIRECTORIES = ("lib", "assets", "shaders", "test", "integration_test", "android", "ios", "docs/images", "third_party/liquid_glass_easy", "third_party/libmobi", "tools/update-mirror", "tools/content-gateway")
+DIRECTORIES = ("lib", "assets", "shaders", "test", "integration_test", "android", "ios", "docs/images", "third_party/libmobi")
 PRIVATE_NAMES = {
     "local.properties", "key.properties", "GeneratedPluginRegistrant.java",
     "Generated.xcconfig", "flutter_export_environment.sh", ".DS_Store",
@@ -52,8 +52,6 @@ def main():
         if source.is_symlink() or not source.is_file():
             return
         if any(part in SKIP_DIRS for part in relative.parts):
-            return
-        if relative.parts[:3] == ("tools", "update-mirror", "public"):
             return
         if source.name.startswith((".env", ".dev.vars")):
             return

@@ -22,18 +22,9 @@ class PublicSourceExportTest(unittest.TestCase):
                      "android/app/src/main/jniLibs/arm64-v8a/libcpp.so",
                      "ios/Runner.xcodeproj/xcuserdata/private.xcuserstate",
                      "lib/performance_page.dart", "lib/render_budget_probe.dart",
-                     "third_party/liquid_glass_easy/pubspec.yaml",
-                     "third_party/liquid_glass_easy/LICENSE",
-                     "third_party/liquid_glass_easy/lib/liquid_glass_easy.dart",
+                     "third_party/libmobi/README.md",
                      "flutter_screenshots/private.png", "LISTENING.md", "README.md", "docs/READER.md",
-                     "docs/CLOUD_IMPORT.md", "docs/SEARCH.md",
-                     "tools/update-mirror/index.mjs", "tools/update-mirror/worker.mjs",
-                     "tools/update-mirror/build-site.mjs", "tools/update-mirror/wrangler.jsonc",
-                     "tools/update-mirror/.wrangler/state/private.txt",
-                     "tools/update-mirror/.dev.vars.production", "tools/update-mirror/.env.local",
-                     "tools/update-mirror/node_modules/private.txt", "tools/update-mirror/public/index.html",
-                     "tools/content-gateway/index.mjs", "tools/content-gateway/worker.mjs",
-                     "tools/content-gateway/.dev.vars"):
+                     "docs/CLOUD_IMPORT.md", "docs/SEARCH.md"):
             file = self.root / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text("fixture")
@@ -49,13 +40,8 @@ class PublicSourceExportTest(unittest.TestCase):
         self.export(output)
         files = {p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file()}
         self.assertEqual(files, {"README.md", "docs/READER.md", "docs/CLOUD_IMPORT.md", "docs/SEARCH.md", "lib/main.dart",
-            "third_party/liquid_glass_easy/pubspec.yaml",
-            "third_party/liquid_glass_easy/LICENSE",
-            "third_party/liquid_glass_easy/lib/liquid_glass_easy.dart",
-            "android/gradle/wrapper/gradle-wrapper.jar",
-            "tools/update-mirror/index.mjs", "tools/update-mirror/worker.mjs",
-            "tools/update-mirror/build-site.mjs", "tools/update-mirror/wrangler.jsonc",
-            "tools/content-gateway/index.mjs", "tools/content-gateway/worker.mjs"})
+            "third_party/libmobi/README.md",
+            "android/gradle/wrapper/gradle-wrapper.jar"})
         self.assertEqual((self.root / "android/app/src/main/jniLibs/arm64-v8a/libcpp.so").read_text(), "fixture")
 
     def test_source_only_is_explicit_and_leaves_runtime_out(self):

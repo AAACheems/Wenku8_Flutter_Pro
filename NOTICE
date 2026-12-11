@@ -1,6 +1,8 @@
-Wenku8 Flutter
+Wenku8 Flutter Pro
 
-Based on MewX/light-novel-library_Wenku8_Android and its contributors.
+Derived from mikufoxxx/Wenku8_Flutter (the Flutter port), which is based on
+MewX/light-novel-library_Wenku8_Android and its contributors.
+https://github.com/mikufoxxx/Wenku8_Flutter
 https://github.com/MewX/light-novel-library_Wenku8_Android
 
 The upstream project's GNU GPL version 2 or (at your option) a later version
@@ -14,6 +16,16 @@ speech integration, add configurable low-performance rendering, remove runtime
 diagnostic entries and keep chapter-level listening progress/media metadata.
 Modified on 2026-10-17 to refine paragraph/column page turns, preserve EPUB
 image dimensions, add author work lists and retain complete login sessions.
+
+Pro branch changes, December 2026:
+Modified on 2026-12-11 to move the liquid glass rendering onto the hosted
+liquid_glass_widgets package, add official-site WebView login and session
+recovery, add a predictive back switch that keeps shared-element flights
+intact, surface ranking shortcuts on Discover, lead the account page with
+identity, give the slider thumb the same frosted glass as the dock, and
+replace the entrance and press-release curves with calmer ones. This branch
+also renames the application to 轻小说文库 Pro and its package to
+org.mewx.wenku8_flutter.re.
 
 The original Android app's embedded JNI API runtime (libcpp.so) is retained
 without modification in official APKs, but is excluded from the public source
@@ -40,9 +52,9 @@ in third_party/libmobi/. Linked dynamically as libmobi.so; the app-specific
 JNI/export wrapper is in android/app/src/main/cpp/. Encryption is disabled.
 Full license also supplied in assets/licenses/libmobi.txt.
 
-Liquid Glass Easy 5.0.0: Copyright (c) 2025 Ahmed Gamil, MIT License.
-Source and license: third_party/liquid_glass_easy/. Modified 2026-10-15 to
-bound unnecessary single-lens shader output; see its PATCHES.md.
+Liquid glass: liquid_glass_widgets, Copyright (c) 2024-2026 Sebastian Degenaar,
+MIT License. Consumed as a pub.dev dependency at the version pinned in
+pubspec.lock. https://github.com/sdegenaar/liquid_glass_widgets
 
 OpenCC 1.1.9 dictionaries: BYVoid and contributors, Apache License 2.0.
 Unmodified dictionaries and provenance: assets/opencc/.
