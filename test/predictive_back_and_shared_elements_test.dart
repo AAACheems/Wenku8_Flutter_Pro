@@ -172,6 +172,136 @@ void main() {
   });
 
   testWidgets(
+    'disabling predictive back keeps the route but skips the card preview',
+    (tester) async {
+      addTearDown(() => PredictiveBackPreference.sync(true));
+      PredictiveBackPreference.sync(false);
+
+      late BuildContext homeContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novelTheme(Brightness.dark),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                homeContext = context;
+                return const Center(child: Text('开关关闭首页'));
+              },
+            ),
+          ),
+        ),
+      );
+
+      final routeFuture = pushNovelPage<void>(
+        homeContext,
+        const Scaffold(body: Center(child: Text('开关关闭二级页'))),
+        reduceMotion: false,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('开关关闭二级页'), findsOneWidget);
+      final route =
+          ModalRoute.of(tester.element(find.text('开关关闭二级页')))!
+              as PageRoute<dynamic>;
+
+      // A genuine edge gesture must not start a predictive drag at all.
+      await _sendBackGesture(tester, 'startBackGesture', <String, Object?>{
+        'touchOffset': <double>[8.0, 400.0],
+        'progress': 0.05,
+        'swipeEdge': 0,
+      });
+      await tester.pump();
+      expect(route.popGestureInProgress, isFalse);
+      expect(route.animation!.value, closeTo(1.0, 0.001));
+
+      // The route is still fully functional: a normal pop still works.
+      Navigator.of(tester.element(find.text('开关关闭二级页'))).pop();
+      await tester.pumpAndSettle();
+      await routeFuture;
+      expect(find.text('开关关闭二级页'), findsNothing);
+      expect(find.text('开关关闭首页'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'toggling the preference reaches an already-pushed route without a restart',
+    (tester) async {
+      addTearDown(() => PredictiveBackPreference.sync(true));
+      PredictiveBackPreference.sync(true);
+
+      late BuildContext homeContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novelTheme(Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                homeContext = context;
+                return const Center(child: Text('热生效首页'));
+              },
+            ),
+          ),
+        ),
+      );
+      pushNovelPage<void>(
+        homeContext,
+        const Scaffold(body: Center(child: Text('热生效二级页'))),
+        reduceMotion: false,
+      );
+      await tester.pumpAndSettle();
+      final route =
+          ModalRoute.of(tester.element(find.text('热生效二级页')))!
+              as PageRoute<dynamic>;
+
+      // Enabled: the edge gesture drives the predictive preview.
+      await _sendBackGesture(tester, 'startBackGesture', <String, Object?>{
+        'touchOffset': <double>[8.0, 400.0],
+        'progress': 0.05,
+        'swipeEdge': 0,
+      });
+      await tester.pump();
+      expect(route.popGestureInProgress, isTrue);
+      await _sendBackGesture(tester, 'cancelBackGesture');
+      await tester.pumpAndSettle();
+      expect(route.popGestureInProgress, isFalse);
+
+      // Flip the switch while the route stays on the stack.
+      PredictiveBackPreference.sync(false);
+      await tester.pump();
+      await _sendBackGesture(tester, 'startBackGesture', <String, Object?>{
+        'touchOffset': <double>[8.0, 400.0],
+        'progress': 0.05,
+        'swipeEdge': 0,
+      });
+      await tester.pump();
+      expect(
+        route.popGestureInProgress,
+        isFalse,
+        reason: 'A live switch change must reach routes already on the stack.',
+      );
+      expect(find.text('热生效二级页'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test('predictive back preference persists and defaults to enabled', () async {
+    SharedPreferences.setMockInitialValues({});
+    final fresh = await LibraryState.load();
+    expect(fresh.predictiveBack, isTrue);
+    await fresh.setPredictiveBack(false);
+    fresh.dispose();
+
+    final restored = await LibraryState.load();
+    expect(restored.predictiveBack, isFalse);
+    await restored.setPredictiveBack(true);
+    restored.dispose();
+
+    final reEnabled = await LibraryState.load();
+    expect(reEnabled.predictiveBack, isTrue);
+    reEnabled.dispose();
+  });
+
+  testWidgets(
     'shared element heroes connect My -> Settings -> Effects and Bookmarks -> QuoteCard',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);

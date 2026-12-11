@@ -1953,11 +1953,13 @@ PageRoute<T> softRoute<T>(
   Widget page, {
   bool reduceMotion = false,
   bool paperFlight = false,
+  bool predictiveBack = true,
   Rect? originRect,
 }) => _NovelPageRoute<T>(
   page: page,
   reduceMotion: reduceMotion,
   paperFlight: paperFlight,
+  predictiveBack: predictiveBack,
   originRect: originRect,
 );
 
@@ -2112,12 +2114,32 @@ class _RenderGlassSheetDepth extends RenderProxyBox {
 
 enum _PredictiveBackPhase { idle, dragging, canceling, committing }
 
+/// App-wide switch for Android 14+ predictive back.
+///
+/// Lives outside the widget tree so already-pushed routes observe a change
+/// immediately, without needing a rebuild or an app restart. When off, an edge
+/// swipe still pops the route through the regular interactive back gesture;
+/// only the shrinking-card preview (which disables Heroes for the duration of
+/// the drag) is skipped, so a shared-element flight keeps its own choreography.
+abstract final class PredictiveBackPreference {
+  static final enabled = ValueNotifier<bool>(true);
+
+  /// Test seam: routes created before a preference change must keep their own
+  /// captured value unless the global switch is adopted.
+  static bool adoptGlobal = true;
+
+  static void sync(bool value) {
+    if (enabled.value != value) enabled.value = value;
+  }
+}
+
 class _PredictiveBackRouteHost extends StatefulWidget {
   const _PredictiveBackRouteHost({
     required this.route,
     required this.animation,
     required this.secondaryAnimation,
     required this.reduceMotion,
+    required this.predictiveBack,
     required this.standardChild,
     required this.rawChild,
   });
@@ -2126,6 +2148,7 @@ class _PredictiveBackRouteHost extends StatefulWidget {
   final Animation<double> animation;
   final Animation<double> secondaryAnimation;
   final bool reduceMotion;
+  final bool predictiveBack;
   final Widget standardChild;
   final Widget rawChild;
 
@@ -2145,18 +2168,30 @@ class _PredictiveBackRouteHostState extends State<_PredictiveBackRouteHost>
   double _commitEdgeDir = 1.0;
   bool _thresholdHapticFired = false;
 
-  bool get _canPredict =>
-      !widget.reduceMotion &&
-      !MediaQuery.disableAnimationsOf(context) &&
-      widget.route.isCurrent &&
-      widget.route.popGestureEnabled;
-
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.animation.addStatusListener(_onAnimationStatus);
+    // Live preference changes must reach routes that are already on the stack.
+    PredictiveBackPreference.enabled.addListener(_onPreferenceChanged);
   }
+
+  void _onPreferenceChanged() {
+    if (!mounted) return;
+    // A running drag is finished by the platform; just re-evaluate eligibility.
+    if (_phase != _PredictiveBackPhase.idle) return;
+    setState(() {});
+  }
+
+  bool get _canPredict =>
+      (PredictiveBackPreference.adoptGlobal
+          ? PredictiveBackPreference.enabled.value
+          : widget.predictiveBack) &&
+      !widget.reduceMotion &&
+      !MediaQuery.disableAnimationsOf(context) &&
+      widget.route.isCurrent &&
+      widget.route.popGestureEnabled;
 
   @override
   void didUpdateWidget(covariant _PredictiveBackRouteHost oldWidget) {
@@ -2186,6 +2221,7 @@ class _PredictiveBackRouteHostState extends State<_PredictiveBackRouteHost>
 
   @override
   void dispose() {
+    PredictiveBackPreference.enabled.removeListener(_onPreferenceChanged);
     widget.animation.removeStatusListener(_onAnimationStatus);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -2356,6 +2392,7 @@ class _NovelPageRoute<T> extends CupertinoPageRoute<T> {
     required Widget page,
     required this.reduceMotion,
     required this.paperFlight,
+    required this.predictiveBack,
     this.originRect,
   }) : super(
          builder: (_) => RouteGlassAppearance(
@@ -2365,6 +2402,7 @@ class _NovelPageRoute<T> extends CupertinoPageRoute<T> {
 
   final bool reduceMotion;
   final bool paperFlight;
+  final bool predictiveBack;
   final Rect? originRect;
 
   @override
@@ -2466,6 +2504,7 @@ class _NovelPageRoute<T> extends CupertinoPageRoute<T> {
         animation: animation,
         secondaryAnimation: secondaryAnimation,
         reduceMotion: reduceMotion,
+        predictiveBack: predictiveBack,
         standardChild: standard,
         rawChild: child,
       ),

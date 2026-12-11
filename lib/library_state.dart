@@ -268,6 +268,10 @@ class LibraryState extends ChangeNotifier {
     _fontSize = preference('readerFontSize', 19, 15, 27);
     _lineHeight = preference('readerLineHeight', 1.72, 1.3, 2.2);
     _reduceMotion = _prefs.get('reduceMotion') == true;
+    // Default on: Android 14+ predictive back is the platform gesture. Users
+    // can turn it off when the shrinking card preview fights a shared-element
+    // Hero flight, which then takes the full-width edge swipe instead.
+    _predictiveBack = _prefs.get('predictiveBack') != false;
     _appTypeface = AppTypeface.fromRecord(_prefs.get('appTypeface'));
     final custom = _prefs.get('appCustomFont');
     _appCustomFont =
@@ -370,6 +374,7 @@ class LibraryState extends ChangeNotifier {
   double _fontSize = 19;
   double _lineHeight = 1.72;
   bool _reduceMotion = false;
+  bool _predictiveBack = true;
   AppTypeface _appTypeface = AppTypeface.system;
   String? _appCustomFont;
   String _readerTypeface = followAppFont;
@@ -542,6 +547,7 @@ class LibraryState extends ChangeNotifier {
   double get lineHeight => _lineHeight;
   int get debugMetadataEncodeCount => _metadataEncodes;
   bool get reduceMotion => _reduceMotion;
+  bool get predictiveBack => _predictiveBack;
   AppTypeface get appTypeface => _appTypeface;
   String get appFontChoice => _appCustomFont ?? _appTypeface.name;
   String get appFontId =>
@@ -1579,6 +1585,25 @@ class LibraryState extends ChangeNotifier {
     await writeLibraryPreference(_prefs, 'reduceMotion', value);
   }
 
+  Future<void> setPredictiveBack(bool value) async {
+    if (_restoreBarrier case final barrier?) {
+      return barrier.future.then((_) => setPredictiveBack(value));
+    }
+    if (_predictiveBack == value) {
+      if (_prefs.get('predictiveBack') != null &&
+          _prefs.get('predictiveBack') != value) {
+        await writeLibraryPreference(_prefs, 'predictiveBack', value);
+      }
+      return;
+    }
+    _predictiveBack = value;
+    _application.notifyListeners();
+    _appearance.notifyListeners();
+    _settings.notifyListeners();
+    notifyListeners();
+    await writeLibraryPreference(_prefs, 'predictiveBack', value);
+  }
+
   Future<void> setGlassBlur(double value, {bool persist = true}) async {
     if (_restoreBarrier case final barrier?) {
       return barrier.future.then((_) => setGlassBlur(value, persist: persist));
@@ -1635,6 +1660,7 @@ class LibraryState extends ChangeNotifier {
     'appLanguage': language.name,
     'readerLineHeight': _lineHeight,
     'reduceMotion': _reduceMotion,
+    'predictiveBack': _predictiveBack,
     'appTypeface': _appTypeface.name,
     'appCustomFont': _appCustomFont ?? '',
     'readerTypeface': _readerTypeface,
@@ -1919,6 +1945,9 @@ class LibraryState extends ChangeNotifier {
           }
           if (records['reduceMotion'] case final bool value) {
             _reduceMotion = value;
+          }
+          if (records['predictiveBack'] case final bool value) {
+            _predictiveBack = value;
           }
           if (records['appTypeface'] case final String value) {
             _appTypeface = AppTypeface.fromRecord(value);

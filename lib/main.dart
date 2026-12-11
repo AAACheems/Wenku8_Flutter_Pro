@@ -49,6 +49,9 @@ Future<void> main() async {
   await state.loadFonts();
   final network = NetworkStatus();
   await network.start();
+  // Adopt the stored preference before the first route is created, so a
+  // disabled predictive back never shows its card preview even once.
+  PredictiveBackPreference.sync(state.predictiveBack);
   if (state.performance.needsRuntimeEffects) await NativeEffects.prepare();
   final brightness = switch (state.theme) {
     ThemeMode.light => Brightness.light,

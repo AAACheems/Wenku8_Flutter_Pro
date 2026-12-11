@@ -2730,6 +2730,23 @@ class SettingsPage extends StatelessWidget {
               ],
             ),
           ),
+          const Divider(height: 22),
+          _toggleSetting(
+            context,
+            keyName: 'settings-predictive-back',
+            icon: CupertinoIcons.arrow_left_circle,
+            title: '预测式返回',
+            description:
+                '从屏幕边缘滑动时预览上一级页面；关闭后改为整页滑动返回，'
+                '封面与图标共用元素飞行不再被预览打断',
+            value: state.predictiveBack,
+            onChanged: (value) async {
+              // Publish before persisting so already-pushed routes drop the
+              // card preview immediately.
+              PredictiveBackPreference.sync(value);
+              await state.setPredictiveBack(value);
+            },
+          ),
         ],
       ),
     ),

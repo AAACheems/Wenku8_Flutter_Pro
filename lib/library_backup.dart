@@ -17,6 +17,7 @@ final backupPreferenceKeys = <String>{
   'readerFontSize',
   'readerLineHeight',
   'reduceMotion',
+  'predictiveBack',
   'glassBlur',
   'glassOpacity',
   'readerKeepScreenOn',
@@ -201,6 +202,7 @@ Map<String, Object> _validateRecords(Map<String, dynamic> input) {
           'finished',
         ].contains(value),
         'reduceMotion' ||
+        'predictiveBack' ||
         'readerKeepScreenOn' ||
         'adaptWhenOffline' ||
         'localReaderMode' ||
