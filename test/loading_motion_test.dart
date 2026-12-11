@@ -162,6 +162,14 @@ void main() {
       NovelApp(state: state, repository: const DemoNovelRepository()),
     );
     await tester.pumpAndSettle();
+    // Discover leads with a visible ranking row, so the featured title sits
+    // below the fold on the 600px test viewport. Scroll the vertical feed
+    // (not `ensureVisible`, which would pick the horizontal cover carousel).
+    final feed = find.byKey(const PageStorageKey('discover'));
+    if (feed.evaluate().isNotEmpty) {
+      await tester.drag(feed, const Offset(0, -140));
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text(demoNovels.first.title).last);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));

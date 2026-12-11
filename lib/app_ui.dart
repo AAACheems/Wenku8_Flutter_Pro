@@ -378,6 +378,8 @@ abstract final class AppControls {
       settings: _settings(context),
       quality: _quality(context),
       reduceMotion: MediaQuery.disableAnimationsOf(context),
+      glassBlur: GlassAppearance.of(context).blur,
+      glassOpacity: GlassAppearance.of(context).opacity,
     );
   }
 

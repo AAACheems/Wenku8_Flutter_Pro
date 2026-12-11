@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import 'app_language.dart';
+import 'easy_glass.dart';
+import 'performance_preferences.dart';
 
 /// App adapters add controlled values, disabled states and accessibility to
 /// `liquid_glass_widgets`'s interactive glass controls; the package owns touch
@@ -156,6 +158,8 @@ class AppGlassSlider extends StatefulWidget {
     required this.settings,
     required this.reduceMotion,
     this.quality = lgw.GlassQuality.premium,
+    this.glassBlur,
+    this.glassOpacity,
   });
 
   final double value, min, max;
@@ -166,12 +170,23 @@ class AppGlassSlider extends StatefulWidget {
   final bool reduceMotion;
   final lgw.GlassQuality quality;
 
+  /// Live appearance for the frosted glass thumb. Null keeps the plain
+  /// package thumb (high contrast, low-performance mode, test seams).
+  final double? glassBlur;
+  final double? glassOpacity;
+
   @override
   State<AppGlassSlider> createState() => _AppGlassSliderState();
 }
 
 class _AppGlassSliderState extends State<AppGlassSlider> {
   static const double _thumbRadius = 15.0;
+
+  /// The package thumb is a 37x24 stadium at rest (radius 15) and grows 1.55x
+  /// while dragging. The frosted overlay mirrors that geometry so the white
+  /// core it refracts stays exactly inside the glass.
+  static const double _thumbHeight = _thumbRadius * 1.6;
+  static const double _thumbWidth = _thumbHeight * 37.0 / 24.0;
 
   late double _draft = _quantize(widget.value);
   bool _dragging = false;
@@ -271,6 +286,66 @@ class _AppGlassSliderState extends State<AppGlassSlider> {
     _draft + (widget.max - widget.min) / (widget.divisions ?? 20) * direction,
   );
 
+  bool _showsGlassThumb(BuildContext context, bool highContrast) =>
+      !highContrast &&
+      widget.glassBlur != null &&
+      PerformanceScope.of(context).glass;
+
+  /// A real frosted, refracting lens over the package thumb.
+  ///
+  /// `GlassSlider` resolves its thumb settings with `blur: 0` and `frost: 0`
+  /// unconditionally, and hides that clear lens behind an opaque white pill
+  /// at rest, so the thumb can never read as glass the way the dock does.
+  /// This overlay samples that pill and the track through the same
+  /// [EasyGlassSurface] pipeline the dock uses, so the thumb shares the
+  /// user's blur and opacity instead of standing apart from every other
+  /// glass surface in the app.
+  Widget _frostedThumb(double maxWidth, bool isRtl) {
+    final travel = maxWidth - (_thumbRadius * 2);
+    if (travel <= 0) return const SizedBox.shrink();
+    final span = widget.max - widget.min;
+    final normalized = span > 0
+        ? ((_draft - widget.min) / span).clamp(0.0, 1.0)
+        : 0.0;
+    final centerX =
+        _thumbRadius + travel * (isRtl ? 1 - normalized : normalized);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Positioned(
+      left: centerX - _thumbWidth / 2,
+      top: 0,
+      bottom: 0,
+      child: Center(
+        child: IgnorePointer(
+          child: ExcludeSemantics(
+            child: AnimatedScale(
+              scale: _dragging ? 1.3 : 1.0,
+              duration: Duration(milliseconds: widget.reduceMotion ? 0 : 180),
+              curve: Curves.easeOutCubic,
+              child: SizedBox(
+                width: _thumbWidth,
+                height: _thumbHeight,
+                child: EasyGlassSurface(
+                  radius: _thumbHeight / 2,
+                  thickness: 18,
+                  blur: widget.glassBlur ?? 0,
+                  refractiveIndex: 1.33,
+                  tint: widget.thumbColor.withValues(
+                    alpha: widget.glassOpacity ?? .87,
+                  ),
+                  emission: 0,
+                  activation: _dragging ? 1 : 0,
+                  independent: true,
+                  dark: dark,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   void didUpdateWidget(AppGlassSlider oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -340,7 +415,12 @@ class _AppGlassSliderState extends State<AppGlassSlider> {
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(minHeight: 48),
                         child: Center(
-                          child: lgw.GlassAccessibilityScope(
+                          child: SizedBox(
+                            width: constraints.maxWidth,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                lgw.GlassAccessibilityScope(
                             reduceMotion: widget.reduceMotion,
                             reduceTransparency: highContrast,
                             child: lgw.GlassSlider(
@@ -364,6 +444,11 @@ class _AppGlassSliderState extends State<AppGlassSlider> {
                                   : lgw.GlassInteractionBehavior.full,
                               settings: widget.settings,
                               quality: widget.quality,
+                            ),
+                                ),
+                                if (_showsGlassThumb(context, highContrast))
+                                  _frostedThumb(constraints.maxWidth, isRtl),
+                              ],
                             ),
                           ),
                         ),

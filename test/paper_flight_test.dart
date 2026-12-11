@@ -9,6 +9,17 @@ import 'package:wenku8_flutter/library_state.dart';
 import 'package:wenku8_flutter/main.dart';
 import 'package:wenku8_flutter/pages.dart';
 
+/// Discover leads with a visible ranking row, so on the 600px test viewport
+/// the featured title sits below the fold. Scroll the vertical feed (not
+/// `ensureVisible`, which would pick the horizontal cover carousel).
+Future<void> revealFeaturedBook(WidgetTester tester) async {
+  final feed = find.byKey(const PageStorageKey('discover'));
+  if (feed.evaluate().isNotEmpty) {
+    await tester.drag(feed, const Offset(0, -140));
+    await tester.pumpAndSettle();
+  }
+}
+
 void main() {
   test(
     'peel moves down the cover and contact sweeps bottom-left to top-right',
@@ -236,6 +247,7 @@ void main() {
         NovelApp(state: state, repository: const DemoNovelRepository()),
       );
       await tester.pumpAndSettle();
+      await revealFeaturedBook(tester);
       await tester.tap(find.text(demoNovels.first.title).last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 220));
@@ -274,6 +286,7 @@ void main() {
       NovelApp(state: state, repository: const DemoNovelRepository()),
     );
     await tester.pumpAndSettle();
+      await revealFeaturedBook(tester);
     await tester.tap(find.text(demoNovels.first.title).last);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 240));

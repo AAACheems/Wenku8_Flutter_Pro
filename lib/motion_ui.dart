@@ -24,20 +24,24 @@ abstract final class NovelMotion {
   static const coverFlight = Duration(milliseconds: 1000);
   static const coverReturn = Duration(milliseconds: 540);
   static const reveal = enter;
-  /// Entering surfaces decelerate hard and are effectively still for the last
-  /// ~30% of the clock: at `easeOutCubic` the final 30% of `enter` covered only
-  /// 2.7% of the distance, so a 420 ms entrance spent ~126 ms visually parked.
-  /// A slightly stronger exponent keeps the same "fast out, soft landing"
-  /// character while handing the eye the settled frame sooner.
-  static const ease = Curves.easeOutQuart;
+  /// Entering surfaces ease in gently, travel fast and land softly.
+  ///
+  /// The previous `easeOutQuart` covered 38.8% of its distance in the first
+  /// 10% of the clock, so every entrance opened with a pop rather than a
+  /// glide. This is Material 3's emphasized curve: 15.6% at 10%, 87.8% at
+  /// 50% and 99.6% at 90%, which reads as one continuous movement instead of
+  /// an instant jump followed by a long corrective tail.
+  static const ease = Cubic(.2, 0, 0, 1);
   static const retract = Curves.easeInCubic;
 
-  /// Press-release return. The previous `Cubic(.2, 1.06, .34, 1)` peaked at
-  /// only 0.1% above its target, so the intended overshoot was invisible while
-  /// the long tail still held the surface off its resting value. This curve
-  /// reaches its peak around 60% of the clock with a real, restrained ~4%
-  /// overshoot and settles inside the remaining time.
-  static const settle = Cubic(.22, 1.28, .36, 1);
+  /// Press-release return: a restrained overshoot that settles inside its own
+  /// clock.
+  ///
+  /// `Cubic(.2, 1.06, .34, 1)` peaked 0.06% above its target, which is
+  /// invisible, and `Cubic(.22, 1.28, .36, 1)` peaked 2.59% above it, which
+  /// reads as playful rather than composed. This peaks 0.86% above target at
+  /// 61% of the clock and is back within 0.03% by 95%.
+  static const settle = Cubic(.2, 1.17, .3, 1);
   static const spring = SpringDescription(
     mass: .64,
     stiffness: 270,

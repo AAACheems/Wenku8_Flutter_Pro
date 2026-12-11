@@ -337,24 +337,29 @@ void main() {
     },
   );
 
-  test('motion curves keep their endpoints and lose the dead arrival tail', () {
-    // Measured against Flutter's real bezier definitions:
-    //   easeOutCubic Cubic(.215,.61,.355,1) -> last 30% covers 3.62%
-    //   easeOutQuart Cubic(.165,.84,.44,1)  -> last 30% covers 2.28%
-    //   settle Cubic(.2,1.06,.34,1)         -> peak 1.0006 (0.06% overshoot)
-    //   settle Cubic(.22,1.28,.36,1)        -> peak 1.0259 (2.59% overshoot)
-    // Entering surfaces must not spend the last third of the clock parked.
+  test('motion curves glide in, land softly and release without bouncing', () {
+    // Measured against the real bezier definitions:
+    //   easeOutQuart Cubic(.165,.84,.44,1) -> 38.8% at 10%: opens with a pop
+    //   ease Cubic(.2,0,0,1)               -> 15.6% at 10%, 87.8% at 50%
+    //   settle Cubic(.2,1.06,.34,1)        -> peak 1.0006 (0.06% overshoot)
+    //   settle Cubic(.22,1.28,.36,1)       -> peak 1.0259 (2.59% overshoot)
+    //   settle Cubic(.2,1.17,.3,1)         -> peak 1.0086 (0.86% overshoot)
     expect(NovelMotion.ease.transform(0), 0);
     expect(NovelMotion.ease.transform(1), 1);
     expect(
-      1 - NovelMotion.ease.transform(.7),
-      lessThan(.025),
-      reason: 'The final 30% of an entrance must not be a near-static tail.',
+      NovelMotion.ease.transform(.1),
+      lessThan(.25),
+      reason: 'An entrance must ease in, not pop into its first frame.',
     );
     expect(
-      NovelMotion.ease.transform(.1),
-      greaterThan(.35),
-      reason: 'An entrance still has to read as a fast departure.',
+      NovelMotion.ease.transform(.5),
+      greaterThan(.8),
+      reason: 'The middle of an entrance still has to travel.',
+    );
+    expect(
+      1 - NovelMotion.ease.transform(.9),
+      lessThan(.01),
+      reason: 'An entrance has to finish its glide, not park in a dead tail.',
     );
 
     // Retraction mirrors the entrance and must also be monotonic.
@@ -370,18 +375,18 @@ void main() {
     expect(NovelMotion.settle.transform(1), closeTo(1, 1e-6));
     expect(
       peak,
-      greaterThan(1.015),
-      reason: 'A 0.1% overshoot is invisible; the release needs a real bounce.',
+      greaterThan(1.004),
+      reason: 'A 0.06% overshoot is invisible; the release needs a real one.',
     );
     expect(
       peak,
-      lessThan(1.06),
-      reason: 'The release must stay restrained, not springy.',
+      lessThan(1.02),
+      reason: 'The release must stay composed, not bouncy.',
     );
     expect(
-      NovelMotion.settle.transform(.9),
-      closeTo(1, .02),
-      reason: 'The bounce has to settle inside its own clock.',
+      NovelMotion.settle.transform(.95),
+      closeTo(1, .002),
+      reason: 'The release has to settle inside its own clock.',
     );
   });
 }
