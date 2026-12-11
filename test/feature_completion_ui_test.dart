@@ -245,6 +245,13 @@ void main({FeatureCapture? capture}) {
       expect(fixture.account.authenticated, isTrue);
       if (capture != null) await capture(tester, key, 'account-profile');
       fixture.ids.add(72);
+      // The signed-in panel leads with identity and only then shows the
+      // connection row, so the cloud entry sits just past this 600px test
+      // viewport and needs the scroll a real phone gives it.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('account-cloud'), skipOffstage: false),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
           of: find.byKey(const ValueKey('account-cloud')),

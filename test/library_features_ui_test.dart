@@ -145,7 +145,11 @@ void main() {
       await tester.tap(_control('分类与排序'));
       await tester.pumpAndSettle();
       expect(find.byType(GlassOverlaySurface), findsOneWidget);
-      await tester.tap(find.text('总人气'));
+      // The quick ranking row also shows 总人气 in the page behind the sheet,
+      // so target the sheet option by its stable key instead of by label.
+      await tester.tap(
+        find.byKey(const ValueKey('discover-sort-allVisit')),
+      );
       await tester.pumpAndSettle();
       expect(feed.sort, NovelSort.allVisit);
       expect(repository.calls, contains((NovelSort.allVisit, 1)));

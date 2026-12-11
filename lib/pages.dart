@@ -864,6 +864,18 @@ class DiscoverPage extends StatelessWidget {
   final String? categoryTitle;
   final void Function(BuildContext context)? onChooseCategory;
 
+  /// The ranking entries worth surfacing without opening the filter sheet.
+  /// The sheet still lists all of [NovelSort] plus tag filtering; these are
+  /// just the destinations reached most often, kept in a deliberately short
+  /// list so the row stays scannable on a phone.
+  static const quickSorts = <NovelSort>[
+    NovelSort.lastUpdate,
+    NovelSort.weekVisit,
+    NovelSort.monthVisit,
+    NovelSort.allVisit,
+    NovelSort.goodNum,
+  ];
+
   Widget buildHeader(BuildContext context) => Row(
     children: [
       Expanded(
@@ -962,6 +974,10 @@ class DiscoverPage extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _categoryHeader(context),
+                      if (feed != null) ...[
+                        const SizedBox(height: 10),
+                        _quickFilters(context),
+                      ],
                       const SizedBox(height: 14),
                       if (books.isEmpty)
                         const Padding(
@@ -1080,6 +1096,113 @@ class DiscoverPage extends StatelessWidget {
         ),
     ],
   );
+
+  /// Visible ranking shortcuts plus the current tag filter state.
+  ///
+  /// The full catalogue (every ranking and the tag picker) stays behind the
+  /// filter button, but the common destinations and any active tags are now
+  /// readable and tappable without opening a sheet first.
+  Widget _quickFilters(BuildContext context) {
+    final controller = feed;
+    if (controller == null) return const SizedBox.shrink();
+    final tags = controller.tags;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // A horizontal scroll without a fixed height: the glass buttons carry
+        // their own 48pt hit area plus gutters, and clamping this row to a
+        // shorter box clipped their labels mid-glyph.
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          child: Row(
+            children: [
+              for (final sort in quickSorts)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: GlassTextButton(
+                    key: ValueKey('discover-quick-sort-${sort.name}'),
+                    compact: true,
+                    selected: tags.isEmpty && controller.sort == sort,
+                    // Keep the selected chip enabled-looking: disabling it
+                    // faded its label to the disabled tone. Re-selecting the
+                    // current sort is already a no-op in the controller.
+                    onPressed: () => unawaited(controller.selectSort(sort)),
+                    child: AppText(
+                      sort.label,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: GlassTextButton(
+                  key: const ValueKey('discover-quick-sort-all'),
+                  compact: true,
+                  selected:
+                      tags.isNotEmpty || !quickSorts.contains(controller.sort),
+                  onPressed: () => _chooseSort(context),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const AppText('全部榜单', style: TextStyle(fontSize: 13)),
+                      const SizedBox(width: 4),
+                      Icon(
+                        CupertinoIcons.chevron_down,
+                        size: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (tags.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              AppText(
+                '标签',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              for (final tag in tags)
+                GlassTextButton(
+                  key: ValueKey('discover-active-tag-$tag'),
+                  compact: true,
+                  selected: true,
+                  onPressed: () => unawaited(
+                    controller.selectTags(tags.where((t) => t != tag).toSet()),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AppText(tag, style: const TextStyle(fontSize: 12)),
+                      const SizedBox(width: 4),
+                      const Icon(CupertinoIcons.xmark, size: 10),
+                    ],
+                  ),
+                ),
+              GlassTextButton(
+                key: const ValueKey('discover-clear-tags'),
+                compact: true,
+                onPressed: () =>
+                    unawaited(controller.selectTags(const <String>{})),
+                child: const AppText('清除', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
 
   Future<void> _chooseSort(BuildContext context) async {
     final selected = await showJellySheet<DiscoverySelection>(

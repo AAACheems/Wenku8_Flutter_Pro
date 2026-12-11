@@ -217,10 +217,20 @@ void main() {
     expect(find.byKey(const ValueKey('account-sign')), findsNothing);
     expect(find.byKey(const ValueKey('account-web-login')), findsOneWidget);
 
+    // Diagnostics now sit below identity inside the same panel, so on this
+    // 600px test viewport they need an explicit scroll like on a real phone.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('account-test-connection')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('account-test-connection')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('account-web-login-inline')), findsOneWidget);
 
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('account-web-login-inline')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('account-web-login-inline')));
     await tester.pumpAndSettle();
     expect(verifiedOnly, true);

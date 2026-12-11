@@ -669,8 +669,6 @@ class _WenkuAccountPageState extends State<WenkuAccountPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _connectionBar(account),
-                          const SizedBox(height: 16),
                           if (profile == null && account.busy)
                             const SizedBox(
                               height: 72,
@@ -701,6 +699,31 @@ class _WenkuAccountPageState extends State<WenkuAccountPage> {
                               ),
                             ],
                           ],
+                          // Connection diagnostics answer "can this device
+                          // reach the site?", not "who am I?". They used to
+                          // open the panel, so a signed-in reader met a test
+                          // button and a line switcher before their own name.
+                          // Identity comes first now; diagnostics follow it
+                          // under a quiet divider without a second heading, so
+                          // the panel stays compact.
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              AppText(
+                                '连接与诊断',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              const Expanded(child: Divider(height: 1)),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          _connectionBar(account),
                           const SizedBox(height: 12),
                           Wrap(
                             spacing: 12,

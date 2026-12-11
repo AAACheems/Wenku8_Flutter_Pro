@@ -46,8 +46,13 @@ abstract final class ArchiveDesign {
     fontFamily: 'monospace',
     fontSize: 10.5,
     height: 1.35,
-    letterSpacing: 0.9,
-    fontWeight: FontWeight.w500,
+    // Wide tracking on a medium weight made the archive address read like a
+    // label competing with the Chinese heading right below it. Keeping the
+    // full `onSurfaceVariant` (5.4:1 in light, comfortably AA) preserves
+    // legibility; the lighter weight and tighter tracking lower its visual
+    // prominence instead of lowering contrast.
+    letterSpacing: 0.45,
+    fontWeight: FontWeight.w400,
     color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
   );
 

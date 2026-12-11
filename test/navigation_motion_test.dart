@@ -29,6 +29,26 @@ Finder control(String label) => find.byWidgetPredicate(
   (widget) => widget is GlassIconButton && widget.label == label,
 );
 
+/// Opens the featured book from Discover.
+///
+/// Discover now leads with a visible ranking row, so on the 600px test
+/// viewport the featured title sits below the fold; a real phone scrolls to
+/// it the same way. Scroll the vertical feed explicitly: `ensureVisible`
+/// would pick the nearest scrollable, which is the horizontal cover carousel,
+/// and that changes which book is centred instead of moving the page.
+Future<void> tapFeaturedBook(WidgetTester tester, String title) async {
+  await revealFeaturedBook(tester);
+  await tester.tap(find.text(title).last);
+}
+
+Future<void> revealFeaturedBook(WidgetTester tester) async {
+  final feed = find.byKey(const PageStorageKey('discover'));
+  if (feed.evaluate().isNotEmpty) {
+    await tester.drag(feed, const Offset(0, -140));
+    await tester.pumpAndSettle();
+  }
+}
+
 // Explicitly finish the paper flight before advancing the staggered reveal.
 Future<void> finishDetailIntro(WidgetTester tester) async {
   await tester.pump();
@@ -374,7 +394,7 @@ void main() {
     'detail uses a visible Cupertino push and interactive edge return',
     (tester) async {
       await mountApp(tester);
-      await tester.tap(find.text(demoNovels.first.title).last);
+      await tapFeaturedBook(tester, demoNovels.first.title);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 80));
       final route = ModalRoute.of(
@@ -401,6 +421,10 @@ void main() {
             widget.novel.id == demoNovels.first.id &&
             widget.heroTag != null,
       );
+      // Scrolling the featured title into view moves the shelf, so capture the
+      // resting rect only after the scroll has settled; the assertion below
+      // compares against the cover's real resting position.
+      await revealFeaturedBook(tester);
       final sourceRect = tester.getRect(source);
       final tag = tester.widget<NovelCover>(source).heroTag;
       await tester.tap(find.text(demoNovels.first.title).last);
@@ -509,7 +533,7 @@ void main() {
     await state.setReduceMotion(true);
     await tester.pumpAndSettle();
     expect(find.byType(Hero), findsNothing);
-    await tester.tap(find.text(demoNovels.first.title).last);
+    await tapFeaturedBook(tester, demoNovels.first.title);
     await tester.pumpAndSettle();
     final route = ModalRoute.of(tester.element(find.byType(DetailLoaderPage)))!;
     expect(route.transitionDuration, Duration.zero);
