@@ -6,11 +6,32 @@ import java.net.HttpCookie
 internal class ApiSessionCookies private constructor(private val values: Map<String, String>) {
     val hasSession: Boolean get() = sessionId.matches(values["PHPSESSID"] ?: "")
     val hasWebLogin: Boolean get() = !values["jieqiUserInfo"].isNullOrEmpty()
+    fun cookie(name: String): String? = values[name]
     fun header(): String = values.entries.joinToString("; ") { "${it.key}=${it.value}" }
     fun stored(): String = prefix + header()
-    // Only the site's CMS session is transferable from its API relay. Relay
+    // Only the site's CMS session and clearance cookie are transferable. Relay
     // infrastructure cookies remain scoped to the API, not another host.
-    fun websiteSession(): ApiSessionCookies = checked(values.filterKeys { it == "PHPSESSID" || it.startsWith("jieqi") })
+    fun websiteSession(): ApiSessionCookies = checked(
+        values.filterKeys { it == "PHPSESSID" || it.startsWith("jieqi") || it == "cf_clearance" },
+    )
+
+    fun mergeCookieHeader(raw: String): ApiSessionCookies {
+        if (raw.isBlank()) return this
+        val next = LinkedHashMap(values)
+        for (segment in raw.split(';')) {
+            val trimmed = segment.trim()
+            if (trimmed.isEmpty()) continue
+            val pair = trimmed.split('=', limit = 2)
+            if (pair.size != 2) continue
+            val name = pair[0].trim()
+            val value = pair[1].trim()
+            if (name.isEmpty()) continue
+            val valid = runCatching { validate(name, value) }.isSuccess
+            if (!valid) continue
+            if (value.isEmpty()) next.remove(name) else next[name] = value
+        }
+        return checked(next)
+    }
 
     fun merge(headers: List<String>): ApiSessionCookies {
         val next = LinkedHashMap(values)

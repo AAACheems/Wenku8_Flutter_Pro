@@ -18,6 +18,7 @@ class WenkuWebCatalogClientTest {
         override fun getHeaderField(name: String) = headers.entries.firstOrNull { it.key.equals(name, true) }?.value?.firstOrNull()
         override fun getContentType() = "text/html; charset=gbk"
         override fun getInputStream() = ByteArrayInputStream(html.toByteArray(charset("GBK")))
+        override fun getErrorStream() = if (status >= 400) ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)) else null
         override fun getOutputStream() = output
     }
     @Test fun officialLoginUsesGbkFormAndRetainsSeparateWebJar() {
@@ -79,5 +80,110 @@ class WenkuWebCatalogClientTest {
         assertEquals("书目", client.page(1, 1, account).html)
         assertEquals("PHPSESSID=api-session-123456", response.getRequestProperty("Cookie"))
         assertEquals(1, requests)
+    }
+    @Test fun officialRedirectBetweenNetAndCcIsAllowedAndChallengeIsDetected() {
+        var requests = 0
+        val client = WenkuWebCatalogClient(
+            origin = WenkuWebCatalogClient.originFor("cc"),
+            connect = { url ->
+                requests++
+                if (requests == 1) {
+                    Reply(url, status = 301, headers = mapOf("Location" to listOf("https://www.wenku8.net/login.php")))
+                } else {
+                    Reply(
+                        url,
+                        status = 403,
+                        html = "<html><title>Just a moment...</title><div>challenge-platform</div></html>",
+                        headers = mapOf("cf-mitigated" to listOf("challenge")),
+                    )
+                }
+            },
+        )
+        val probe = client.testConnection()
+        assertFalse(probe.ok)
+        assertTrue(probe.challengeRequired)
+        assertEquals(2, requests)
+    }
+    @Test fun parsesUserDetailAndBookcaseHtmlToLegacyXmlContracts() {
+        val web = ApiSessionCookies.empty().merge(listOf("jieqiUserInfo=web-user; Path=/"))
+        val client = WenkuWebCatalogClient(connect = { url ->
+            when {
+                url.path.endsWith("userdetail.php") -> Reply(
+                    url,
+                    html = "<table><tr><td>用户ID</td><td>1908480</td></tr><tr><td>用户名</td><td>2201280311</td></tr><tr><td>等级</td><td>新手上路</td></tr><tr><td>现有积分</td><td>13</td></tr><tr><td>经验值</td><td>13</td></tr></table>",
+                )
+                else -> Reply(
+                    url,
+                    html = "<table><tr><td><a href='/book/2541.htm'>测试轻小说</a></td><td><a href='/novel/2/2541/99100.htm'>第一章</a></td><td>2026-10-01</td><td><a href='bookcase.php?delid=777'>移除</a></td></tr></table>",
+                )
+            }
+        })
+        val userXml = client.fetchUserInfoXml(web)
+        assertTrue(userXml.contains("<item name=\"uid\">1908480</item>"))
+        assertTrue(userXml.contains("<item name=\"uname\">2201280311</item>"))
+        val shelf = client.fetchBookcaseXml(web)
+        assertTrue(shelf.xml.contains("<book aid=\"2541\" date=\"2026-10-01\">"))
+        assertEquals(777, shelf.delIdsByAid[2541])
+    }
+    @Test fun parsesLiveReadbookcaseAndCheckIdLayout() {
+        val web = ApiSessionCookies.empty().merge(listOf("jieqiUserInfo=jieqiUserId%3D1908480%2CjieqiUserName%3D2201280311; Path=/"))
+        val html = """
+            <table><tr>
+              <td><input type="checkbox" name="checkid[]" value="13066825"></td>
+              <td><a href="/modules/article/readbookcase.php?aid=3988&amp;bid=13066825">魔法禁书目录</a></td>
+              <td><a href="/modules/article/readbookcase.php?aid=3988&amp;bid=13066825&amp;cid=176596">第一卷 序章</a></td>
+              <td>2026-12-01</td>
+            </tr></table>
+        """.trimIndent()
+        val client = WenkuWebCatalogClient(connect = { url -> Reply(url, html = html) })
+        val shelf = client.fetchBookcaseXml(web)
+        assertEquals(13066825, shelf.delIdsByAid[3988])
+        assertTrue(shelf.xml.contains("<book aid=\"3988\" date=\"2026-12-01\">"))
+        assertTrue(shelf.xml.contains("<name>魔法禁书目录</name>"))
+        assertTrue(shelf.xml.contains("<chapter cid=\"176596\">第一卷 序章</chapter>"))
+    }
+    @Test fun usesBrowserFetchFallbackWhenHttpHitsCloudflare403() {
+        val web = ApiSessionCookies.empty().merge(listOf("jieqiUserInfo=jieqiUserId%3D1908480%2CjieqiUserName%3D2201280311; Path=/"))
+        var browserCalls = 0
+        val client = WenkuWebCatalogClient(
+            connect = { url ->
+                Reply(
+                    url,
+                    status = 403,
+                    html = "<html><title>Just a moment...</title></html>",
+                    headers = mapOf("cf-mitigated" to listOf("challenge")),
+                )
+            },
+            browserFetch = { _, _ ->
+                browserCalls++
+                WenkuWebCatalogClient.Page(
+                    "<table><tr><td>用户ID</td><td>1908480</td></tr><tr><td>用户名</td><td>2201280311</td></tr></table>",
+                    web,
+                )
+            },
+        )
+        val probe = client.testConnection(web)
+        assertTrue(probe.ok)
+        val xml = client.fetchUserInfoXml(web)
+        assertTrue(xml.contains("<item name=\"uid\">1908480</item>"))
+        assertEquals(2, browserCalls)
+
+        val blockedClient = WenkuWebCatalogClient(
+            connect = { url -> Reply(url, status = 403, headers = mapOf("cf-mitigated" to listOf("challenge"))) },
+            browserFetch = { _, _ -> WenkuWebCatalogClient.Page("<html><title>Just a moment...</title></html>", web) },
+        )
+        val challengeProbe = blockedClient.testConnection(web)
+        assertFalse(challengeProbe.ok)
+        assertTrue(challengeProbe.challengeRequired)
+    }
+    @Test fun decodesJieqiUserInfoCookieWithEntitiesFallback() {
+        val web = ApiSessionCookies.empty().merge(
+            listOf("jieqiUserInfo=jieqiUserId%3D1908480%2CjieqiUserName%3Dreader8%2CjieqiUserHonor_un%3D%26%23x65B0%3B%26%23x624B%3B; Path=/"),
+        )
+        val client = WenkuWebCatalogClient(connect = { url -> Reply(url, status = 500) })
+        val xml = client.fetchUserInfoXml(web)
+        assertTrue(xml.contains("<item name=\"uid\">1908480</item>"))
+        assertTrue(xml.contains("<item name=\"uname\">reader8</item>"))
+        assertTrue(xml.contains("<item name=\"rank\">新手</item>"))
     }
 }

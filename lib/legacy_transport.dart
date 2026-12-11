@@ -1,8 +1,82 @@
 import 'package:flutter/services.dart';
 
+class WenkuSessionInfo {
+  const WenkuSessionInfo({
+    required this.hasSession,
+    required this.sessionKind,
+    required this.siteLine,
+    required this.keepLogin,
+  });
+
+  final bool hasSession;
+  final String sessionKind;
+  final String siteLine;
+  final bool keepLogin;
+
+  factory WenkuSessionInfo.fromMap(Map<Object?, Object?>? raw) =>
+      WenkuSessionInfo(
+        hasSession: raw?['hasSession'] == true,
+        sessionKind: (raw?['sessionKind'] as String?) ?? 'none',
+        siteLine: (raw?['siteLine'] as String?) ?? 'net',
+        keepLogin: raw?['keepLogin'] == true,
+      );
+}
+
+class WenkuConnectionResult {
+  const WenkuConnectionResult({
+    required this.ok,
+    required this.message,
+    required this.line,
+    this.challengeRequired = false,
+  });
+
+  final bool ok;
+  final String message;
+  final String line;
+  final bool challengeRequired;
+
+  factory WenkuConnectionResult.fromMap(Map<Object?, Object?>? raw) =>
+      WenkuConnectionResult(
+        ok: raw?['ok'] == true,
+        message: (raw?['message'] as String?) ?? '连接状态未知',
+        line: (raw?['line'] as String?) ?? 'net',
+        challengeRequired: raw?['challengeRequired'] == true,
+      );
+}
+
 /// The same v1.30 POST bridge. Account cookies never cross into Dart or backups.
 abstract final class LegacyTransport {
   static const channel = MethodChannel('org.mewx.wenku8/legacy_api');
+
+  static const _surfaceErrorCodes = {
+    'WEB_LOGIN_FAILED',
+    'WEB_LOGIN_REQUIRED',
+    'WEB_UNAVAILABLE',
+    'WEB_CHALLENGE',
+    'WEB_SESSION_EXPIRED',
+    'WEB_RESPONSE',
+    'CLOUDFLARE_CHALLENGE',
+    'NETWORK_TIMEOUT',
+    'NETWORK_ERROR',
+    'HTTP_STATUS',
+    'LEGACY_API_RUNTIME',
+    'MISSING_SESSION',
+    'NO_ACTIVITY',
+    'WEB_LOGIN_BUSY',
+    'LEGACY_API_ERROR',
+  };
+
+  static Object _mapPlatformError(PlatformException failure) {
+    final msg = failure.message;
+    if (msg != null &&
+        msg.isNotEmpty &&
+        (_surfaceErrorCodes.contains(failure.code) ||
+            failure.code.startsWith('WEB_'))) {
+      return FormatException(msg);
+    }
+    return failure;
+  }
+
   static Future<void> setUpdatePriority(bool enabled) async {
     try {
       await channel.invokeMethod<void>('updatePriority', {'enabled': enabled});
@@ -27,17 +101,98 @@ abstract final class LegacyTransport {
   }
 
   static Future<String> _text(String method, String action) async {
-    final text = await channel.invokeMethod<String>(method, {'action': action});
-    if (text == null || text.trim().isEmpty) {
-      throw const FormatException('接口返回空内容');
+    try {
+      final text = await channel.invokeMethod<String>(method, {
+        'action': action,
+      });
+      if (text == null || text.trim().isEmpty) {
+        throw const FormatException('接口返回空内容');
+      }
+      return text;
+    } on PlatformException catch (failure) {
+      throw _mapPlatformError(failure);
     }
-    return text;
   }
 
   static Future<bool> hasSession() async =>
       await channel.invokeMethod<bool>('hasSession') ?? false;
   static Future<void> clearSession() =>
       channel.invokeMethod<void>('clearSession');
+
+  static Future<bool> webViewLogin({
+    String? line,
+    bool verifyOnly = false,
+  }) async {
+    try {
+      return await channel.invokeMethod<bool>('webViewLogin', {
+            'line': ?line,
+            'verifyOnly': verifyOnly,
+          }) ??
+          false;
+    } on PlatformException catch (failure) {
+      throw _mapPlatformError(failure);
+    }
+  }
+
+  static Future<WenkuSessionInfo> sessionInfo() async {
+    try {
+      final raw = await channel.invokeMethod<Map<Object?, Object?>>(
+        'sessionInfo',
+      );
+      return WenkuSessionInfo.fromMap(raw);
+    } on MissingPluginException {
+      return const WenkuSessionInfo(
+        hasSession: false,
+        sessionKind: 'none',
+        siteLine: 'net',
+        keepLogin: false,
+      );
+    }
+  }
+
+  static Future<String> setSiteLine(String line) async {
+    try {
+      return await channel.invokeMethod<String>('setSiteLine', {
+            'line': line,
+          }) ??
+          line;
+    } on MissingPluginException {
+      return line;
+    } on PlatformException catch (failure) {
+      throw _mapPlatformError(failure);
+    }
+  }
+
+  static Future<WenkuConnectionResult> testConnection() async {
+    try {
+      final raw = await channel.invokeMethod<Map<Object?, Object?>>(
+        'testConnection',
+      );
+      return WenkuConnectionResult.fromMap(raw);
+    } on MissingPluginException {
+      return const WenkuConnectionResult(
+        ok: false,
+        message: '当前平台暂不支持连接测试',
+        line: 'net',
+      );
+    } on PlatformException catch (failure) {
+      throw _mapPlatformError(failure);
+    }
+  }
+
+  static Future<bool> setKeepLogin(bool enabled) async {
+    try {
+      return await channel.invokeMethod<bool>('setKeepLogin', {
+            'enabled': enabled,
+          }) ??
+          enabled;
+    } on MissingPluginException {
+      return enabled;
+    } on PlatformException catch (failure) {
+      throw _mapPlatformError(failure);
+    }
+  }
+
   static Future<void> connectPublications(
     String username,
     String password,
@@ -51,7 +206,7 @@ abstract final class LegacyTransport {
       if (failure.code.startsWith('WEB_')) {
         throw FormatException(failure.message ?? '分类连接未成功');
       }
-      rethrow;
+      throw _mapPlatformError(failure);
     }
   }
 

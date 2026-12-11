@@ -54,4 +54,15 @@ class ApiSessionCookiesTest {
         assertEquals("PHPSESSID=account-session-123456; jieqiUserInfo=reader", account.websiteSession().header())
         assertTrue(account.header().contains("relayRouting"))
     }
+    @Test fun webViewCookieHeaderMergesClearanceAndUserInfo() {
+        val jar = ApiSessionCookies.empty().mergeCookieHeader(
+            "PHPSESSID=web-session-987654; cf_clearance=cf_token_abc; jieqiUserInfo=reader_cookie"
+        )
+        assertTrue(jar.hasSession)
+        assertTrue(jar.hasWebLogin)
+        assertEquals(
+            "PHPSESSID=web-session-987654; cf_clearance=cf_token_abc; jieqiUserInfo=reader_cookie",
+            jar.websiteSession().header()
+        )
+    }
 }

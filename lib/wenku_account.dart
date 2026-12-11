@@ -129,15 +129,34 @@ class WenkuAccount extends ChangeNotifier {
     Future<void> Function()? clearSession,
     Future<void> Function(String username, String password)? publicationLogin,
     Future<Uint8List> Function()? avatarRequest,
+    Future<bool> Function({String? line, bool verifyOnly})? webViewLogin,
+    Future<WenkuSessionInfo> Function()? sessionInfoRequest,
+    Future<String> Function(String line)? setSiteLineRequest,
+    Future<WenkuConnectionResult> Function()? testConnectionRequest,
+    Future<bool> Function(bool enabled)? setKeepLoginRequest,
   }) : _request = request ?? LegacyTransport.accountRequest,
        _login = loginRequest ?? LegacyTransport.login,
        _hasSession = hasSession ?? LegacyTransport.hasSession,
        _clear = clearSession ?? LegacyTransport.clearSession,
        _avatarRequest = avatarRequest ?? LegacyTransport.accountAvatar,
        _publicationLogin =
-           publicationLogin ?? LegacyTransport.connectPublications;
+           publicationLogin ?? LegacyTransport.connectPublications,
+       _webViewLogin = webViewLogin ?? LegacyTransport.webViewLogin,
+       _sessionInfoRequest = sessionInfoRequest ?? LegacyTransport.sessionInfo,
+       _skipAutoSessionMeta = hasSession != null && sessionInfoRequest == null,
+       _setSiteLineRequest = setSiteLineRequest ?? LegacyTransport.setSiteLine,
+       _testConnectionRequest =
+           testConnectionRequest ?? LegacyTransport.testConnection,
+       _setKeepLoginRequest =
+           setKeepLoginRequest ?? LegacyTransport.setKeepLogin;
   final AccountRequest _request, _login;
   final Future<Uint8List> Function() _avatarRequest;
+  final Future<bool> Function({String? line, bool verifyOnly}) _webViewLogin;
+  final Future<WenkuSessionInfo> Function() _sessionInfoRequest;
+  final bool _skipAutoSessionMeta;
+  final Future<String> Function(String line) _setSiteLineRequest;
+  final Future<WenkuConnectionResult> Function() _testConnectionRequest;
+  final Future<bool> Function(bool enabled) _setKeepLoginRequest;
   Uint8List? avatar;
   Future<void> _loadAvatar() async {
     final identity = _identity;
@@ -167,6 +186,13 @@ class WenkuAccount extends ChangeNotifier {
   int get sessionRevision => _identity;
   bool authenticated = false;
   bool busy = false;
+  bool testingConnection = false;
+  bool keepLogin = false;
+  String siteLine = 'net';
+  String sessionKind = 'none';
+  bool? connectionOk;
+  bool connectionChallengeRequired = false;
+  String? connectionMessage;
   String? operation, error;
   WenkuProfile? profile;
   List<CloudBook>? cloudBooks;
@@ -183,13 +209,33 @@ class WenkuAccount extends ChangeNotifier {
       ? error.message.toString()
       : '网络或本地存储暂时异常，请重试';
 
+  Future<void> _syncSessionMeta() async {
+    if (_skipAutoSessionMeta) return;
+    try {
+      final info = await _sessionInfoRequest();
+      if (_disposed) return;
+      siteLine = info.siteLine == 'cc' ? 'cc' : 'net';
+      keepLogin = info.keepLogin;
+      sessionKind = info.sessionKind;
+    } catch (_) {
+      /* Unit tests or non-Android hosts keep existing defaults. */
+    }
+  }
+
   Future<void> initialize() => _initialization ??= _run('正在读取账号', () async {
     final session = await _hasSession();
     if (_disposed) return;
+    await _syncSessionMeta();
     authenticated = session;
     if (authenticated) {
-      profile = WenkuProfile.parse(await _send('action=userinfo'));
-      unawaited(_loadAvatar());
+      try {
+        profile = WenkuProfile.parse(await _send('action=userinfo'));
+        unawaited(_loadAvatar());
+      } on WenkuApiError {
+        rethrow;
+      } catch (_) {
+        /* Preserve valid local session when userinfo temporarily fails offline. */
+      }
     }
   }).catchError((Object _) {});
 
@@ -255,13 +301,106 @@ class WenkuAccount extends ChangeNotifier {
     cloudBooks = null;
     syncedAt = null;
     signedToday = false;
+    connectionOk = null;
+    connectionChallengeRequired = false;
+    connectionMessage = null;
     // The session is valid even if the following profile request is offline.
+    await _syncSessionMeta();
     profile = WenkuProfile.parse(await _send('action=userinfo'));
     unawaited(_loadAvatar());
     // Classification uses this API session. Do not send the password a second
     // time to the unrelated website login or hold up a valid API sign-in.
     _publicationRevision++;
   });
+
+  Future<bool> loginWithWebsite({bool verifyOnly = false}) => _run(
+    verifyOnly ? '正在打开官网验证' : '正在打开官网登录',
+    () async {
+      final ok = await _webViewLogin(line: siteLine, verifyOnly: verifyOnly);
+      if (_disposed || !ok) return false;
+      _identity++;
+      authenticated = true;
+      profile = null;
+      avatar = null;
+      cloudBooks = null;
+      syncedAt = null;
+      signedToday = false;
+      connectionOk = null;
+      connectionChallengeRequired = false;
+      connectionMessage = null;
+      await _syncSessionMeta();
+      try {
+        profile = WenkuProfile.parse(await _send('action=userinfo'));
+        unawaited(_loadAvatar());
+      } on WenkuApiError {
+        rethrow;
+      } catch (failure) {
+        error = describeError(failure);
+      }
+      _publicationRevision++;
+      return true;
+    },
+  );
+
+  Future<void> setSiteLine(String line) async {
+    final target = line == 'cc' ? 'cc' : 'net';
+    final resolved = await _setSiteLineRequest(target);
+    if (_disposed) return;
+    siteLine = resolved == 'cc' ? 'cc' : 'net';
+    connectionOk = null;
+    connectionChallengeRequired = false;
+    connectionMessage = null;
+    _notify();
+  }
+
+  Future<WenkuConnectionResult> testConnection() async {
+    if (testingConnection) {
+      return WenkuConnectionResult(
+        ok: connectionOk ?? false,
+        message: connectionMessage ?? '正在测试连接…',
+        line: siteLine,
+        challengeRequired: connectionChallengeRequired,
+      );
+    }
+    testingConnection = true;
+    connectionChallengeRequired = false;
+    connectionMessage = '正在测试连接…';
+    _notify();
+    try {
+      final result = await _testConnectionRequest();
+      if (!_disposed) {
+        connectionOk = result.ok;
+        connectionChallengeRequired = result.challengeRequired;
+        connectionMessage = result.message;
+      }
+      return result;
+    } catch (failure) {
+      final msg = describeError(failure);
+      if (!_disposed) {
+        connectionOk = false;
+        connectionChallengeRequired = msg.contains('在官网页面登录');
+        connectionMessage = msg;
+      }
+      return WenkuConnectionResult(
+        ok: false,
+        message: msg,
+        line: siteLine,
+        challengeRequired: connectionChallengeRequired,
+      );
+    } finally {
+      if (!_disposed) {
+        testingConnection = false;
+        _notify();
+      }
+    }
+  }
+
+  Future<void> setKeepLogin(bool enabled) async {
+    final updated = await _setKeepLoginRequest(enabled);
+    if (_disposed) return;
+    keepLogin = updated;
+    _notify();
+  }
 
   Future<void> connectPublications(String password) => _run('正在连接分类', () async {
     if (!authenticated) throw const WenkuApiError(4);
@@ -315,11 +454,16 @@ class WenkuAccount extends ChangeNotifier {
     await _clear();
     _identity++;
     authenticated = false;
+    sessionKind = 'none';
     profile = null;
     avatar = null;
     cloudBooks = null;
     syncedAt = null;
     signedToday = false;
+    connectionOk = null;
+    connectionChallengeRequired = false;
+    connectionMessage = null;
+    await _syncSessionMeta();
   });
   Future<List<CloudBook>> refreshCloud() => _run('正在读取云书架', () async {
     final books = CloudBook.parse(await _send('action=bookcase&t=0'));

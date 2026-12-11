@@ -30,6 +30,8 @@ internal fun attachWenkuEnginePlugins(engine: FlutterEngine) {
 
 class WenkuHostPlugin : FlutterPlugin, ActivityAware, PluginRegistry.ActivityResultListener, PluginRegistry.RequestPermissionsResultListener {
     companion object {
+        private const val WEB_LOGIN_REQUEST_CODE = 0x5738
+
         /** Only framework types cross the release-test ABI. Plugin classes may
          * be independently renamed by the app and instrumentation shrinkers. */
         @JvmStatic fun probeCatalogForPreview(context: Context, method: String, args: Bundle, receiver: ResultReceiver) {
@@ -76,6 +78,7 @@ class WenkuHostPlugin : FlutterPlugin, ActivityAware, PluginRegistry.ActivityRes
     private var documentsChannel: MethodChannel? = null
     private var activityBinding: ActivityPluginBinding? = null
     private var readerPreview = false
+    private var pendingWebLoginResult: MethodChannel.Result? = null
 
     /** Preview-only instrumentation uses the existing account executor, not a
      * second cookie owner. This is not registered on any external channel. */
@@ -92,7 +95,15 @@ class WenkuHostPlugin : FlutterPlugin, ActivityAware, PluginRegistry.ActivityRes
         val main = Handler(Looper.getMainLooper())
         api = Wenku8Bridge(binding.applicationContext) { main.post(it) }
         apiChannel = MethodChannel(binding.binaryMessenger, "org.mewx.wenku8/legacy_api").also {
-            it.setMethodCallHandler(api)
+            it.setMethodCallHandler { call, result ->
+                if (call.method == "webViewLogin") {
+                    launchWebViewLogin(call, result)
+                } else {
+                    val attached = api
+                    if (attached != null) attached.onMethodCall(call, result)
+                    else result.error("NO_ENGINE", "桥接服务未初始化", null)
+                }
+            }
         }
         toolsChannel = MethodChannel(binding.binaryMessenger, "org.mewx.wenku8/local_tools").also {
             it.setMethodCallHandler { call, result ->
@@ -126,7 +137,35 @@ class WenkuHostPlugin : FlutterPlugin, ActivityAware, PluginRegistry.ActivityRes
         binding.addActivityResultListener(this)
         binding.addRequestPermissionsResultListener(this)
     }
+    private fun launchWebViewLogin(call: MethodCall, result: MethodChannel.Result) {
+        val activity = activityBinding?.activity
+        if (activity == null) {
+            result.error("NO_ACTIVITY", "当前页面不可用，无法打开官网登录页", null)
+            return
+        }
+        if (pendingWebLoginResult != null) {
+            result.error("WEB_LOGIN_BUSY", "官网登录页正在进行中", null)
+            return
+        }
+        pendingWebLoginResult = result
+        val line = call.argument<String>("line") ?: api?.currentSiteLine() ?: "net"
+        val verifyOnly = call.argument<Boolean>("verifyOnly") == true
+        val intent = Intent(activity, WenkuWebLoginActivity::class.java).apply {
+            putExtra(WenkuWebLoginActivity.EXTRA_SITE_LINE, line)
+            putExtra(WenkuWebLoginActivity.EXTRA_VERIFY_ONLY, verifyOnly)
+            putExtra(WenkuWebLoginActivity.EXTRA_USER_AGENT, api?.currentUserAgent())
+        }
+        try {
+            activity.startActivityForResult(intent, WEB_LOGIN_REQUEST_CODE)
+        } catch (error: Exception) {
+            pendingWebLoginResult = null
+            result.error("WEB_LOGIN_FAILED", "无法打开内置浏览器登录页面", null)
+        }
+    }
+
     private fun detachActivity() {
+        pendingWebLoginResult?.error("NO_ACTIVITY", "登录页面已关闭", null)
+        pendingWebLoginResult = null
         activityBinding?.removeActivityResultListener(this)
         activityBinding?.removeRequestPermissionsResultListener(this)
         activityBinding = null
@@ -138,9 +177,30 @@ class WenkuHostPlugin : FlutterPlugin, ActivityAware, PluginRegistry.ActivityRes
     override fun onDetachedFromActivity() = detachActivity()
     override fun onDetachedFromActivityForConfigChanges() = detachActivity()
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = onAttachedToActivity(binding)
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean =
-        (tools?.onActivityResult(requestCode, resultCode, data) ?: false) ||
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == WEB_LOGIN_REQUEST_CODE) {
+            val pending = pendingWebLoginResult
+            pendingWebLoginResult = null
+            if (resultCode != Activity.RESULT_OK || data == null) {
+                pending?.success(false)
+                return true
+            }
+            val cookies = data.getStringExtra(WenkuWebLoginActivity.EXTRA_COOKIES) ?: ""
+            val userAgent = data.getStringExtra(WenkuWebLoginActivity.EXTRA_USER_AGENT)
+            val line = data.getStringExtra(WenkuWebLoginActivity.EXTRA_SITE_LINE)
+            val attached = api
+            if (attached == null || cookies.isBlank()) {
+                pending?.success(false)
+                return true
+            }
+            attached.acceptWebSession(cookies, userAgent, line) { ok ->
+                pending?.success(ok)
+            }
+            return true
+        }
+        return (tools?.onActivityResult(requestCode, resultCode, data) ?: false) ||
             (documents?.onActivityResult(requestCode, resultCode, data) ?: false)
+    }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray): Boolean =
         documents?.onRequestPermissionsResult(requestCode) ?: false
 }

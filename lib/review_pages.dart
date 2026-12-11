@@ -263,7 +263,10 @@ class _WenkuReviewsPageState extends State<WenkuReviewsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ArchiveFeaturePage(
+  Widget build(BuildContext context) {
+    final webOnly =
+        widget.account.authenticated && widget.account.sessionKind == 'web';
+    return ArchiveFeaturePage(
     title: widget.thread?.title ?? '作品评论',
     code: widget.thread == null
         ? 'REVIEW / ${ArchiveDesign.fileCode(widget.novel.id)}'
@@ -323,23 +326,41 @@ class _WenkuReviewsPageState extends State<WenkuReviewsPage> {
                                 ),
                               ),
                               const SizedBox(width: 12),
-                              GlassTextButton(
-                                key: const ValueKey('review-compose'),
-                                compact: true,
-                                onPressed: _compose,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(CupertinoIcons.pencil, size: 15),
-                                    const SizedBox(width: 6),
-                                    AppText(
-                                      widget.thread == null ? '写评论' : '回复',
-                                    ),
-                                  ],
+                              if (!webOnly)
+                                GlassTextButton(
+                                  key: const ValueKey('review-compose'),
+                                  tone: GlassButtonTone.primary,
+                                  compact: true,
+                                  onPressed: _compose,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        CupertinoIcons.pencil,
+                                        size: 15,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      AppText(
+                                        widget.thread == null ? '写评论' : '回复',
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
                             ],
                           ),
+                          if (webOnly) ...[
+                            const SizedBox(height: 10),
+                            AppText(
+                              '当前使用官网会话；发表或回复评论需先在文库账号页使用账号密码登录。',
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.5,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 20),
                           if (_feed.totalPages > 1) ...[
                             AppText(
@@ -488,6 +509,7 @@ class _WenkuReviewsPageState extends State<WenkuReviewsPage> {
             ),
     ),
   );
+  }
 }
 
 class ReviewCardSkeleton extends StatelessWidget {
@@ -645,6 +667,7 @@ class _ReviewComposerPageState extends State<ReviewComposerPage> {
       actions: [
         GlassTextButton(
           key: const ValueKey('review-submit'),
+          tone: GlassButtonTone.primary,
           compact: true,
           onPressed: !_loaded || _busy || _posted ? null : _post,
           child: AppText(
@@ -656,81 +679,119 @@ class _ReviewComposerPageState extends State<ReviewComposerPage> {
           ),
         ),
       ],
-      child: ListView(
-        padding: featurePadding(context),
-        children: [
-          AppText(
-            widget.thread?.title ?? widget.novel.title,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 12),
-          AppText(
-            '草稿自动保存',
-            style: TextStyle(
-              fontSize: 12,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 20),
-          if (!_loaded)
-            const SizedBox(
-              height: 200,
-              child: LoadingSkeleton(layout: SkeletonLayout.reader),
-            )
-          else
-            ContentPanel(
-              child: Column(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: featurePadding(context),
+            children: [
+              AppText(
+                widget.thread?.title ?? widget.novel.title,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
                 children: [
-                  if (widget.thread == null)
-                    TextField(
-                      key: const ValueKey('review-title'),
-                      controller: _title,
-                      enabled: !_busy,
-                      maxLength: 60,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        height: 1.5,
-                        fontWeight: FontWeight.w600,
+                  Expanded(
+                    child: AppText(
+                      '草稿自动保存',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
-                      decoration: InputDecoration(
-                        hintText: appText(context, '标题'),
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        disabledBorder: InputBorder.none,
-                      ),
-                    ),
-                  TextField(
-                    key: const ValueKey('review-body'),
-                    controller: _body,
-                    enabled: !_busy,
-                    minLines: 8,
-                    maxLines: 20,
-                    maxLength: 4000,
-                    style: const TextStyle(fontSize: 14, height: 1.8),
-                    decoration: InputDecoration(
-                      hintText: appText(context, '写下你的想法…'),
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      disabledBorder: InputBorder.none,
                     ),
                   ),
-                  FeatureError(_error),
-                  if (_busy)
-                    const SizedBox(
-                      height: 64,
-                      child: LoadingSkeleton(
-                        layout: SkeletonLayout.actions,
-                        label: '正在发表',
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _body,
+                    builder: (context, value, _) => AppText(
+                      '${value.text.length} / 4000',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
+                  ),
                 ],
               ),
-            ),
-        ],
+              FeatureError(_error),
+              if (_busy) ...[
+                const SizedBox(height: 8),
+                const SizedBox(
+                  height: 64,
+                  child: LoadingSkeleton(
+                    layout: SkeletonLayout.actions,
+                    label: '正在发表',
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              if (!_loaded)
+                const SizedBox(
+                  height: 200,
+                  child: LoadingSkeleton(layout: SkeletonLayout.reader),
+                )
+              else
+                ContentPanel(
+                  child: Column(
+                    children: [
+                      if (widget.thread == null) ...[
+                        TextField(
+                          key: const ValueKey('review-title'),
+                          controller: _title,
+                          enabled: !_busy,
+                          maxLength: 60,
+                          textInputAction: TextInputAction.next,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            height: 1.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: appText(context, '标题'),
+                            counterText: '',
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            disabledBorder: InputBorder.none,
+                          ),
+                        ),
+                        Divider(
+                          height: 16,
+                          color: Theme.of(
+                            context,
+                          ).dividerColor.withValues(alpha: .5),
+                        ),
+                      ],
+                      TextField(
+                        key: const ValueKey('review-body'),
+                        controller: _body,
+                        enabled: !_busy,
+                        minLines: 8,
+                        maxLines: 20,
+                        maxLength: 4000,
+                        style: const TextStyle(fontSize: 14, height: 1.8),
+                        decoration: InputDecoration(
+                          hintText: appText(context, '写下你的想法…'),
+                          counterText: '',
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          disabledBorder: InputBorder.none,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     ),
   );
