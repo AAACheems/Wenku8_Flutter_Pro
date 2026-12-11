@@ -290,22 +290,23 @@ void main() {
       of: find.byKey(const ValueKey('settings-appearance')),
       matching: find.text('跟随系统'),
     );
-    final anchorOpacity = find
-        .descendant(
-          of: find.ancestor(
-            of: trigger,
-            matching: find.byType(GlassMenuAnchor),
-          ),
-          matching: find.byType(Opacity),
-        )
-        .first;
+    final anchor = find.ancestor(
+      of: trigger,
+      matching: find.byType(GlassMenuAnchor),
+    );
+    expect(
+      find.descendant(of: anchor, matching: find.byType(Opacity)),
+      findsNothing,
+      reason: 'GlassMenuAnchor must never wrap live glass in RenderOpacity.',
+    );
+    expect(GlassMenuAnchor.isOpenOf(tester.element(trigger)), isFalse);
     await tester.tap(trigger);
     await tester.pump();
     final render = tester.renderObject<GlassMenuStretchRender>(
       find.byType(GlassMenuStretch),
     );
     final start = render.currentRect;
-    expect(tester.widget<Opacity>(anchorOpacity).opacity, 0);
+    expect(GlassMenuAnchor.isOpenOf(tester.element(trigger)), isTrue);
     await tester.pump(const Duration(milliseconds: 140));
     expect(render.currentRect.height, greaterThan(start.height));
     final optics = tester.widget<NativeBackdrop>(
@@ -339,10 +340,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     expect(render.currentRect.height, lessThan(end.height));
     expect(render.currentRect.height, greaterThan(start.height));
-    expect(tester.widget<Opacity>(anchorOpacity).opacity, 0);
+    expect(GlassMenuAnchor.isOpenOf(tester.element(trigger)), isTrue);
     await tester.pumpAndSettle();
     expect(find.byType(GlassOverlaySurface), findsNothing);
-    expect(tester.widget<Opacity>(anchorOpacity).opacity, 1);
+    expect(GlassMenuAnchor.isOpenOf(tester.element(trigger)), isFalse);
     expect(tester.binding.transientCallbackCount, 0);
     expect(tester.takeException(), isNull);
   });

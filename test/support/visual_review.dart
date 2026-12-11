@@ -10,7 +10,12 @@ Future<void> loadReviewFonts() async {
   const path = String.fromEnvironment('REVIEW_FONT');
   if (path.isEmpty) return;
   final bytes = await File(path).readAsBytes();
-  for (final family in ['.SF Pro Text', 'Roboto', 'monospace']) {
+  for (final family in [
+    '.SF Pro Text',
+    'Roboto',
+    'monospace',
+    'SourceHanSerifCN',
+  ]) {
     await (FontLoader(
       family,
     )..addFont(Future.value(ByteData.sublistView(bytes)))).load();

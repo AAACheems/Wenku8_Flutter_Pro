@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_easy/liquid_glass_easy.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wenku8_flutter/easy_glass.dart';
 import 'package:wenku8_flutter/library_state.dart';
@@ -23,13 +23,13 @@ void main() {
   testWidgets('sheet buttons share the finished parent glass, not its input', (
     tester,
   ) async {
-    int? page, first, second, foreground;
+    BackdropKey? page, first, second, foreground;
     await tester.pumpWidget(
       MaterialApp(
-        home: LiquidGlassBatch(
+        home: lgw.GlassBackdropGroup(
           child: Builder(
             builder: (context) {
-              page = LiquidGlassBatch.backdropIdOf(context);
+              page = lgw.GlassBackdropGroup.keyOf(context);
               return Center(
                 child: _glass(
                   Row(
@@ -37,11 +37,11 @@ void main() {
                     children: [
                       Builder(
                         builder: (context) {
-                          first = LiquidGlassBatch.backdropIdOf(context);
+                          first = lgw.GlassBackdropGroup.keyOf(context);
                           return _glass(
                             Builder(
                               builder: (context) {
-                                foreground = LiquidGlassBatch.backdropIdOf(
+                                foreground = lgw.GlassBackdropGroup.keyOf(
                                   context,
                                 );
                                 return const Text('播放');
@@ -52,7 +52,7 @@ void main() {
                       ),
                       Builder(
                         builder: (context) {
-                          second = LiquidGlassBatch.backdropIdOf(context);
+                          second = lgw.GlassBackdropGroup.keyOf(context);
                           return _glass(const Text('下一段'));
                         },
                       ),
@@ -67,10 +67,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(first, isNotNull);
-    expect(second, first);
-    expect(first, isNot(page));
-    expect(foreground, isNot(first));
-    expect(find.byType(LiquidGlassLens), findsNWidgets(3));
+    expect(second, same(first));
+    expect(first, isNot(same(page)));
+    expect(foreground, isNot(same(first)));
+    expect(find.byType(lgw.AdaptiveGlass), findsNWidgets(3));
     expect(tester.takeException(), isNull);
   });
 
@@ -79,13 +79,13 @@ void main() {
   ) async {
     final isolated = ValueNotifier(false);
     addTearDown(isolated.dispose);
-    int? parent;
+    BackdropKey? parent;
     await tester.pumpWidget(
       MaterialApp(
-        home: LiquidGlassBatch(
+        home: lgw.GlassBackdropGroup(
           child: Builder(
             builder: (context) {
-              parent = LiquidGlassBatch.backdropIdOf(context);
+              parent = lgw.GlassBackdropGroup.keyOf(context);
               return ValueListenableBuilder<bool>(
                 valueListenable: isolated,
                 builder: (_, independent, child) =>
@@ -98,7 +98,7 @@ void main() {
       ),
     );
     await tester.enterText(find.byType(TextField), '输入不被动效打断');
-    final lens = find.byType(LiquidGlassLens);
+    final lens = find.byType(lgw.AdaptiveGlass);
     final originalLens = tester.element(lens);
     final originalInput = tester.state<EditableTextState>(
       find.byType(EditableText),
@@ -113,8 +113,8 @@ void main() {
         isTrue,
       );
       expect(
-        LiquidGlassBatch.backdropIdOf(tester.element(lens)),
-        value ? null : parent,
+        lgw.GlassBackdropGroup.keyOf(tester.element(lens)),
+        value ? isNull : same(parent),
       );
       expect(originalInput.widget.focusNode.hasFocus, isTrue);
       expect(tester.testTextInput.isVisible, isTrue);
@@ -127,7 +127,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: LiquidGlassBatch(
+        home: lgw.GlassBackdropGroup(
           child: Stack(
             children: [
               const Positioned.fill(child: ColoredBox(color: Colors.white)),
@@ -152,10 +152,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final edges = find.byType(LiquidGlassScrollEdge);
+    final edges = find.byType(lgw.ProgressiveBlur);
     expect(edges, findsNWidgets(2));
     for (final element in edges.evaluate()) {
-      expect(LiquidGlassBatch.backdropIdOf(element), isNull);
+      expect(lgw.GlassBackdropGroup.keyOf(element), isNull);
     }
     expect(find.byType(ShaderMask), findsNothing);
     expect(tester.takeException(), isNull);

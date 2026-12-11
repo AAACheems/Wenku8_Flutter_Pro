@@ -11,6 +11,7 @@ Future<void> openNovelCoverImage(
   BuildContext context,
   Novel book, {
   required bool reduceMotion,
+  Rect? originRect,
 }) async {
   final url = book.coverUrl;
   if (url == null) return;
@@ -24,5 +25,6 @@ Future<void> openNovelCoverImage(
       cache: novelCoverImageCache(book),
     ),
     reduceMotion: reduceMotion,
+    originRect: originRect,
   );
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -83,11 +84,13 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
   double _segmentWidth = 1;
   double _lastX = 0;
   Duration _lastTime = Duration.zero;
+  Offset? _downOrigin;
   int? _pointer;
   Timer? _restTimer;
   bool _dragging = false;
   bool _reduceMotion = false;
   bool _pointerCancelled = false;
+  bool _committed = false;
 
   @override
   void initState() {
@@ -216,7 +219,9 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
   void _down(PointerDownEvent event) {
     if (_pointer != null) return;
     _pointerCancelled = false;
+    _committed = false;
     _pointer = event.pointer;
+    _downOrigin = event.position;
     _lastX = event.localPosition.dx;
     _lastTime = event.timeStamp;
     _restTimer?.cancel();
@@ -234,6 +239,7 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
 
   void _release() {
     _pointer = null;
+    _downOrigin = null;
     _restTimer?.cancel();
     _spring(_press, 0);
     _spring(_stretch, 0);
@@ -286,6 +292,7 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
       _cancel();
       return;
     }
+    _committed = true;
     _dragging = false;
     _release();
     _settlePosition(index, velocity: velocity);
@@ -341,7 +348,7 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
                     child: LiquidGlass(
                       key: const ValueKey('dock-fluid-surface'),
                       radius: 27,
-                      thickness: 16 + pressure * 2,
+                      thickness: 18 + pressure * 3,
                       activation: pressure,
                       touchPosition:
                           (_position.value.clamp(
@@ -351,6 +358,7 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
                               .5) /
                           widget.items.length,
                       elevated: false,
+                      shadowStrength: 1.75,
                       child: const SizedBox.expand(),
                     ),
                   ),
@@ -370,8 +378,33 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
                             ignoring: _membership.isAnimating,
                             child: Listener(
                               onPointerDown: _down,
+                              onPointerMove: (event) {
+                                final origin = _downOrigin;
+                                if (event.pointer == _pointer &&
+                                    origin != null &&
+                                    !_dragging &&
+                                    !_pointerCancelled &&
+                                    (event.position.dy - origin.dy).abs() >
+                                        24.0) {
+                                  _pointerCancelled = true;
+                                  _cancel();
+                                }
+                              },
                               onPointerUp: (event) {
-                                if (event.pointer == _pointer) _release();
+                                if (event.pointer == _pointer) {
+                                  _release();
+                                  // If neither onTapUp nor onHorizontalDragEnd
+                                  // committed (e.g. vertical slide-off cancel),
+                                  // spring the preview pill back to selectedIndex.
+                                  scheduleMicrotask(() {
+                                    if (mounted &&
+                                        _pointer == null &&
+                                        !_dragging &&
+                                        !_committed) {
+                                      _settlePosition(widget.selectedIndex);
+                                    }
+                                  });
+                                }
                               },
                               onPointerCancel: (event) {
                                 if (event.pointer == _pointer) {
@@ -381,6 +414,10 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
                               },
                               child: GestureDetector(
                                 behavior: HitTestBehavior.opaque,
+                                onTapDown: (_) {},
+                                onTapCancel: () {
+                                  if (!_dragging) _cancel();
+                                },
                                 onTapUp: (details) {
                                   if (!_dragging && !_pointerCancelled) {
                                     _commit(
@@ -414,6 +451,55 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
   Widget _foreground(double progress) {
     var left = 0.0;
     final children = <Widget>[];
+    final brightness = Theme.of(context).brightness;
+    final pressure = _reduceMotion ? 0.0 : _press.value.clamp(0.0, 1.0);
+    final flow = _reduceMotion ? 0.0 : _stretch.value;
+    // Flowing ambient selection capsule inside the single Dock glass shell
+    // (pure DecoratedBox — keeps Dock strictly one LiquidGlass lens).
+    if (_membership.isCompleted && widget.items.isNotEmpty) {
+      final slotW = 184 / 3;
+      final clampedPos = _position.value.clamp(
+        0.0,
+        (widget.items.length - 1).toDouble(),
+      );
+      final stretchExtra = (flow.abs() * .42 + pressure * 5.0).clamp(0.0, 12.0);
+      final pillW = slotW - 6 + stretchExtra;
+      final pillLeft = (clampedPos * slotW + 3 - stretchExtra / 2 + flow * .18)
+          .clamp(0.0, math.max(0.0, widget.items.length * slotW - pillW))
+          .toDouble();
+      children.add(
+        Positioned(
+          left: pillLeft,
+          top: 3,
+          bottom: 3,
+          width: pillW,
+          child: IgnorePointer(
+            child: ExcludeSemantics(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: brightness == Brightness.dark
+                      ? Color.lerp(
+                          Colors.white,
+                          ArchiveDesign.accentColor(brightness),
+                          .52,
+                        )!.withValues(alpha: .13 + pressure * .04)
+                      : ArchiveDesign.accentColor(
+                          brightness,
+                        ).withValues(alpha: .10 + pressure * .04),
+                  borderRadius: BorderRadius.circular(21),
+                  border: Border.all(
+                    color: ArchiveDesign.accentColor(brightness).withValues(
+                      alpha: brightness == Brightness.dark ? .22 : .15,
+                    ),
+                    width: .6,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     for (final slot in _slots) {
       final width = slot.width(progress);
       if (width <= .001) continue;
@@ -451,9 +537,10 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
   Widget _nav(int index, GlassDockItem item) {
     final proximity = (1 - (_position.value - index).abs()).clamp(0.0, 1.0);
     final scheme = Theme.of(context).colorScheme;
+    final accentColor = ArchiveDesign.accentColor(scheme.brightness);
     final color = !item.enabled && index != widget.selectedIndex
         ? scheme.onSurfaceVariant.withValues(alpha: .4)
-        : Color.lerp(scheme.onSurfaceVariant, scheme.primary, proximity);
+        : Color.lerp(scheme.onSurfaceVariant, accentColor, proximity);
     return SizedBox(
       width: 184 / 3,
       child: Semantics(
@@ -466,41 +553,45 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
         label: item.semanticLabel ?? item.label,
         onTap: item.enabled && index >= 0 ? () => _commit(index) : null,
         child: ExcludeSemantics(
-          child: SizedBox(
-            height: 48,
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(item.icon, size: 20, color: color),
-                  const SizedBox(height: 3),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: AppText(
-                        item.label,
-                        maxLines: 1,
-                        style: TextStyle(
-                          color: color,
-                          fontSize: 11,
-                          fontWeight: widget.selectedIndex == index
-                              ? FontWeight.w700
-                              : FontWeight.w500,
+          child: ColoredBox(
+            color: Colors.transparent,
+            child: SizedBox(
+              height: 48,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(item.icon, size: 20, color: color),
+                    const SizedBox(height: 2.5),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: AppText(
+                          item.label,
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: color,
+                            fontSize: 11,
+                            fontWeight: widget.selectedIndex == index
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 3),
-                  ExcludeSemantics(
-                    child: SizedBox(
-                      width: 12,
-                      height: 1.5,
-                      child: ColoredBox(
-                        color: scheme.onSurface.withValues(alpha: proximity),
+                    const SizedBox(height: 2.5),
+                    SizedBox(
+                      width: 10 + proximity * 5,
+                      height: 2,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: accentColor.withValues(alpha: proximity),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

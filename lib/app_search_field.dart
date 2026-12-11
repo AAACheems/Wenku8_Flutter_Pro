@@ -86,7 +86,7 @@ class _AppSearchFieldState extends State<AppSearchField> {
             builder: (context, value, _) => value.text.isEmpty
                 ? const SizedBox(width: 12)
                 : SizedBox(
-                    width: 40,
+                    width: 44,
                     height: 46,
                     child: IconButton(
                       tooltip: appText(context, '清空搜索'),

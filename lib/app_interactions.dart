@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 
 import 'app_ui.dart';
@@ -58,6 +59,7 @@ Future<T?> pushNovelPage<T>(
   Object? slot,
   bool paperFlight = false,
   Object? explorationKey,
+  Rect? originRect,
 }) async {
   if (!context.mounted) return null;
   final navigator = Navigator.of(context);
@@ -83,6 +85,7 @@ Future<T?> pushNovelPage<T>(
     page,
     reduceMotion: reduceMotion || MediaQuery.disableAnimationsOf(context),
     paperFlight: paperFlight,
+    originRect: originRect,
   );
   if (history != null) {
     history.routes.add((key: explorationKey!, route: route));
@@ -131,6 +134,8 @@ VoidCallback? showNovelFeedback(
   FutureOr<void> Function()? action,
   String actionFailure = '操作保存失败，请重试',
   ValueListenable<double>? headerVisibility,
+  Duration? duration,
+  VoidCallback? onDismissed,
 }) {
   if (!context.mounted) return null;
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
@@ -142,6 +147,7 @@ VoidCallback? showNovelFeedback(
       (sourceRoute == null ? null : _feedbackHeaders[sourceRoute]);
   final themes = InheritedTheme.capture(from: context, to: overlay.context);
   final appearance = GlassAppearance.of(context);
+  final hasSource = GlassAppearanceSource.maybeOf(overlay.context) != null;
   late OverlayEntry entry;
   var removed = false;
   void remove() {
@@ -152,33 +158,40 @@ VoidCallback? showNovelFeedback(
     if (identical(_feedbackEntries[overlay]?.close, remove)) {
       _feedbackEntries[overlay] = null;
     }
+    onDismissed?.call();
   }
 
   entry = OverlayEntry(
-    builder: (_) => themes.wrap(
-      GlassAppearance(
-        blur: appearance.blur,
-        opacity: appearance.opacity,
-        child: NovelFeedbackNotice(
-          message: message,
-          headerVisibility: header,
-          actionLabel: actionLabel,
-          onAction: action == null || actionLabel == null
-              ? null
-              : () async {
-                  remove();
-                  try {
-                    await action();
-                  } catch (_) {
-                    if (context.mounted) {
-                      showNovelFeedback(context, actionFailure);
-                    }
+    builder: (_) {
+      final notice = NovelFeedbackNotice(
+        message: message,
+        headerVisibility: header,
+        duration: duration,
+        actionLabel: actionLabel,
+        onAction: action == null || actionLabel == null
+            ? null
+            : () async {
+                remove();
+                try {
+                  await action();
+                } catch (_) {
+                  if (context.mounted) {
+                    showNovelFeedback(context, actionFailure);
                   }
-                },
-          onDismiss: remove,
-        ),
-      ),
-    ),
+                }
+              },
+        onDismiss: remove,
+      );
+      return themes.wrap(
+        hasSource
+            ? RouteGlassAppearance(child: notice)
+            : GlassAppearance(
+                blur: appearance.blur,
+                opacity: appearance.opacity,
+                child: notice,
+              ),
+      );
+    },
   );
   _feedbackEntries[overlay] = _FeedbackEntry(remove, sourceRoute);
   overlay.insert(entry);
@@ -193,48 +206,79 @@ class NovelFeedbackNotice extends StatefulWidget {
     this.actionLabel,
     this.onAction,
     this.headerVisibility,
+    this.duration,
   });
   final String message;
   final String? actionLabel;
   final VoidCallback onDismiss;
   final Future<void> Function()? onAction;
   final ValueListenable<double>? headerVisibility;
+  final Duration? duration;
   @override
   State<NovelFeedbackNotice> createState() => _NovelFeedbackNoticeState();
 }
 
 class _NovelFeedbackNoticeState extends State<NovelFeedbackNotice>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final _motion = AnimationController(
     vsync: this,
     duration: NovelMotion.enter,
     reverseDuration: NovelMotion.contact,
   );
+  late final _drag = AnimationController.unbounded(vsync: this);
   Timer? _timer;
+  Duration _remaining = Duration.zero;
+  DateTime? _timerStartedAt;
+  double _rawDrag = 0;
   bool _started = false, _closing = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    if (MediaQuery.disableAnimationsOf(context)) {
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    if (reduced) {
       _motion.value = 1;
     } else {
       _motion.forward();
     }
     // Notices are transient even with a screen reader. Give long copy and
-    // actions more reading time, but never require a separate close control.
-    final milliseconds = widget.onAction == null
-        ? (480 + widget.message.runes.length * 28).clamp(900, 2200)
-        : (widget.message.runes.length / 18).ceil().clamp(4, 7) * 1000;
-    _timer = Timer(
-      Duration(
-        milliseconds: MediaQuery.accessibleNavigationOf(context)
-            ? math.max(10000, milliseconds)
-            : milliseconds,
-      ),
-      _close,
+    // actions comfortable reading time beyond the 420ms enter reveal.
+    final milliseconds = widget.duration?.inMilliseconds ??
+        (widget.onAction == null
+            ? (1600 + widget.message.runes.length * 45).clamp(2400, 4200)
+            : (widget.message.runes.length / 18).ceil().clamp(4, 7) * 1000);
+    _remaining = Duration(
+      milliseconds: MediaQuery.accessibleNavigationOf(context)
+          ? math.max(10000, milliseconds)
+          : milliseconds,
     );
+    _scheduleTimer();
+  }
+
+  void _scheduleTimer() {
+    _timer?.cancel();
+    if (_closing || _remaining <= Duration.zero) return;
+    _timerStartedAt = DateTime.now();
+    _timer = Timer(_remaining, _close);
+  }
+
+  void _pauseTimer() {
+    if (_timer == null) return;
+    _timer!.cancel();
+    _timer = null;
+    if (_timerStartedAt != null) {
+      final elapsed = DateTime.now().difference(_timerStartedAt!);
+      _remaining = _remaining > elapsed
+          ? _remaining - elapsed
+          : const Duration(milliseconds: 600);
+    }
+  }
+
+  void _resumeTimer() {
+    if (_closing) return;
+    _scheduleTimer();
   }
 
   Future<void> _close() async {
@@ -251,9 +295,27 @@ class _NovelFeedbackNoticeState extends State<NovelFeedbackNotice>
     if (mounted) widget.onDismiss();
   }
 
+  void _snapBack([double velocity = 0]) {
+    _rawDrag = 0;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _drag.value = 0;
+    } else {
+      _drag.animateWith(
+        SpringSimulation(
+          NovelMotion.crispSpring,
+          _drag.value,
+          0,
+          velocity.clamp(-2000.0, 2000.0),
+        ),
+      );
+    }
+    _resumeTimer();
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
+    _drag.dispose();
     _motion.dispose();
     super.dispose();
   }
@@ -283,6 +345,7 @@ class _NovelFeedbackNoticeState extends State<NovelFeedbackNotice>
       media.viewInsets.bottom + 16,
       media.viewPadding.bottom + 88,
     );
+    final accent = ArchiveDesign.accentColor(Theme.of(context).brightness);
     return Positioned(
       top: top,
       left: media.viewPadding.left + 16,
@@ -297,62 +360,114 @@ class _NovelFeedbackNoticeState extends State<NovelFeedbackNotice>
               double.infinity,
             ),
           ),
-          child: AnimatedBuilder(
-            animation: _motion,
-            child: Semantics(
-              liveRegion: true,
-              container: true,
-              child: LiquidGlass(
-                key: const ValueKey('novel-feedback-surface'),
-                radius: 24,
-                elevated: false,
-                blur: GlassAppearance.of(context).blur,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 11,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: SingleChildScrollView(
-                        child: AppText(
-                          widget.message,
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 1.5,
-                            color: Theme.of(context).colorScheme.onSurface,
+          child: GestureDetector(
+            onVerticalDragStart: (_) {
+              _drag.stop();
+              _rawDrag = _drag.value;
+              _pauseTimer();
+            },
+            onVerticalDragUpdate: (details) {
+              _rawDrag += details.delta.dy;
+              // Swipe up 1:1 to dismiss; consistent resistance downward.
+              _drag.value = _rawDrag <= 0
+                  ? _rawDrag
+                  : 10 * (1 - math.exp(-_rawDrag / 40));
+            },
+            onVerticalDragEnd: (details) {
+              final velocity = details.primaryVelocity ?? 0;
+              if (_drag.value <= -16 || velocity < -220) {
+                unawaited(_close());
+              } else {
+                _snapBack(velocity);
+              }
+            },
+            onVerticalDragCancel: _snapBack,
+            child: AnimatedBuilder(
+              animation: Listenable.merge([_motion, _drag]),
+              child: Semantics(
+                liveRegion: true,
+                container: true,
+                child: LiquidGlass(
+                  key: const ValueKey('novel-feedback-surface'),
+                  radius: 24,
+                  elevated: true,
+                  blur: GlassAppearance.of(context).blur,
+                  tintOpacity: math.max(GlassAppearance.of(context).opacity, .72),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 11,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Flexible(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: SingleChildScrollView(
+                                child: AppText(
+                                  widget.message,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    height: 1.5,
+                                    color:
+                                        Theme.of(context).colorScheme.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (widget.onAction != null &&
+                                widget.actionLabel != null)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 8),
+                                child: GlassTextButton(
+                                  onPressed: widget.onAction,
+                                  child: AppText(widget.actionLabel!),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (widget.onAction != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(2),
+                            child: Container(
+                              height: 2,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    accent.withValues(alpha: .82),
+                                    accent.withValues(alpha: .16),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                    if (widget.onAction != null && widget.actionLabel != null)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 8),
-                        child: GlassTextButton(
-                          onPressed: widget.onAction,
-                          child: AppText(widget.actionLabel!),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            builder: (context, child) {
-              final value = NovelMotion.ease.transform(_motion.value);
-              // Reveal the actual glass rather than isolating its live backdrop
-              // in a fractional-opacity layer.
-              return ClipRect(
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  heightFactor: value,
-                  child: Transform.translate(
-                    offset: Offset(0, -12 * (1 - value)),
-                    child: child,
+                    ],
                   ),
                 ),
-              );
-            },
+              ),
+              builder: (context, child) {
+                final value = NovelMotion.ease.transform(_motion.value);
+                // Reveal the actual glass rather than isolating its live backdrop
+                // in a fractional-opacity layer.
+                return ClipRect(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    heightFactor: value,
+                    child: Transform.translate(
+                      offset: Offset(0, -12 * (1 - value) + _drag.value),
+                      child: child,
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ),

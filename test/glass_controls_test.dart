@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_easy/liquid_glass_easy.dart' as easy;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wenku8_flutter/app_ui.dart';
 import 'package:wenku8_flutter/catalog.dart';
@@ -50,9 +50,12 @@ void main({
   );
 
   Finder switchThumb() => find.descendant(
-    of: find.byType(easy.LiquidGlassSwitch),
+    of: find.byType(lgw.GlassSwitch),
     matching: find.byWidgetPredicate(
-      (widget) => widget is ColoredBox && widget.color == ArchiveDesign.milk,
+      (widget) =>
+          widget is DecoratedBox &&
+          widget.decoration is BoxDecoration &&
+          (widget.decoration as BoxDecoration).color == ArchiveDesign.milk,
     ),
   );
 
@@ -77,13 +80,15 @@ void main({
     );
     await tester.pumpAndSettle();
     final start = tester.getCenter(switchThumb());
-    await tester.tap(find.byType(easy.LiquidGlassSwitch));
+    await tester.tap(find.byType(lgw.GlassSwitch));
     await tester.pumpAndSettle();
     expect(value, true);
     expect(tester.getCenter(switchThumb()).dx, greaterThan(start.dx));
     final gesture = await tester.startGesture(tester.getCenter(switchThumb()));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 160));
     await gesture.moveBy(const Offset(-35, 0));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
     final bounds = tester.getRect(find.byType(AppGlassSwitch));
     final held = tester.getRect(switchThumb());
@@ -161,7 +166,7 @@ void main({
       ),
     );
     await tester.pumpAndSettle();
-    final slider = find.byType(easy.LiquidGlassSlider);
+    final slider = find.byType(lgw.GlassSlider);
     final start = tester.getCenter(slider);
     final gesture = await tester.startGesture(start);
     await gesture.moveBy(const Offset(23, 0));
@@ -174,7 +179,10 @@ void main({
     final heldThumb = find.descendant(
       of: slider,
       matching: find.byWidgetPredicate(
-        (widget) => widget is ColoredBox && widget.color == ArchiveDesign.milk,
+        (widget) =>
+            widget is DecoratedBox &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration as BoxDecoration).color == ArchiveDesign.milk,
       ),
     );
     expect(tester.getSize(heldThumb).width, greaterThan(45));
@@ -184,23 +192,21 @@ void main({
     expect(commits, hasLength(1));
     expect(commits.single, previews.last);
     expect(interactions, [true, false]);
-    final control = tester.widget<easy.LiquidGlassSlider>(slider);
-    final layout = control.layout.copyWith(
-      width: control.width,
-      height: control.height,
-    );
-    final inset = layout.resolveHorizontalInset(control.motion.maxDeformation);
+    final control = tester.widget<lgw.GlassSlider>(slider);
     final thumb = find.descendant(
       of: slider,
       matching: find.byWidgetPredicate(
-        (widget) => widget is ColoredBox && widget.color == ArchiveDesign.milk,
+        (widget) =>
+            widget is DecoratedBox &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration as BoxDecoration).color == ArchiveDesign.milk,
       ),
     );
-    final minimum = inset + layout.thumbWidth / 2;
-    final travel = layout.width - 2 * minimum;
+    final sliderBox = tester.getRect(slider);
+    final travel = sliderBox.width - control.thumbRadius * 2;
     expect(
-      tester.getCenter(thumb).dx - tester.getTopLeft(slider).dx,
-      closeTo(minimum + travel * ((value - 10) / 20), .1),
+      tester.getCenter(thumb).dx - sliderBox.left,
+      closeTo(control.thumbRadius + travel * ((value - 10) / 20), .5),
     );
     expect(tester.binding.transientCallbackCount, 0);
   });
@@ -250,7 +256,7 @@ void main({
     expect(toggled, false);
     expect(disabledCalls, 0);
     Focus.of(
-      tester.element(find.byType(easy.LiquidGlassSwitch).first),
+      tester.element(find.byType(lgw.GlassSwitch).first),
     ).requestFocus();
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
@@ -282,7 +288,7 @@ void main({
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(easy.LiquidGlassSlider));
+      await tester.tap(find.byType(lgw.GlassSlider));
       // No active frame is built before the package's delayed contraction runs.
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle(const Duration(milliseconds: 16));
@@ -337,8 +343,8 @@ void main({
         );
         await tester.pumpAndSettle();
         final control = useSwitch
-            ? find.byType(easy.LiquidGlassSwitch)
-            : find.byType(easy.LiquidGlassSlider);
+            ? find.byType(lgw.GlassSwitch)
+            : find.byType(lgw.GlassSlider);
         final gesture = await tester.startGesture(tester.getCenter(control));
         // Include a held press before scrolling, not only a fast flick.
         await tester.pump(const Duration(milliseconds: 120));

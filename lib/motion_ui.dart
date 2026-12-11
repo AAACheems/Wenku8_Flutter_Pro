@@ -15,19 +15,27 @@ export 'loading_handoff.dart';
 /// One motion vocabulary for controls, menus, sheets and in-place expansion.
 /// The paper flight/reveal are choreographed sequences, not repeating effects.
 abstract final class NovelMotion {
-  static const contact = Duration(milliseconds: 120);
+  static const contact = Duration(milliseconds: 110);
+  static const micro = Duration(milliseconds: 180);
+  static const tabSwitch = Duration(milliseconds: 320);
+  static const routeEnter = Duration(milliseconds: 380);
   static const enter = Duration(milliseconds: 420);
-  static const exit = Duration(milliseconds: 320);
+  static const exit = Duration(milliseconds: 300);
   static const coverFlight = Duration(milliseconds: 1000);
-  static const coverReturn = Duration(milliseconds: 840);
+  static const coverReturn = Duration(milliseconds: 540);
   static const reveal = enter;
   static const ease = Curves.easeOutCubic;
   static const retract = Curves.easeInCubic;
-  static const settle = Cubic(.2, 1.08, .34, 1);
+  static const settle = Cubic(.2, 1.06, .34, 1);
   static const spring = SpringDescription(
     mass: .64,
     stiffness: 270,
     damping: 19,
+  );
+  static const crispSpring = SpringDescription(
+    mass: .55,
+    stiffness: 360,
+    damping: 24,
   );
 
   static double jelly(double t) =>
@@ -596,9 +604,10 @@ class PaperCoverRender extends RenderProxyBox {
     final pose = PaperFlightPose(progress);
     final image = config.image;
     final occlusion = _occlusion();
-    final mask = occlusion?.path.transform(
-      Matrix4.inverted(getTransformTo(null)).storage,
-    );
+    final inverseRoot = Matrix4.tryInvert(getTransformTo(null));
+    final mask = occlusion == null || inverseRoot == null
+        ? null
+        : occlusion.path.transform(inverseRoot.storage);
     if (image == null) {
       // Only the first frame (or an unsupported renderer) uses the original
       // face. It is never replayed in bands, even for a composited fallback.
@@ -744,24 +753,44 @@ class GlassMenuStretchRender extends RenderProxyBox {
         Offset(sourceSize.width / 2, sourceSize.height / 2);
   }
 
+  double? _reverseFromRaw;
+  double _reverseFromW = 1.0;
+  double _reverseFromH = 1.0;
+  bool _wasVisible = false;
+
+  static double _forwardW(double raw) =>
+      const Cubic(.18, 1.10, .30, 1).transform(raw.clamp(0.0, 1.0));
+  static double _forwardH(double raw) =>
+      const Cubic(.22, 1.04, .32, 1).transform(raw.clamp(0.0, 1.0));
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.reverse) {
+      final raw = _animation.value.clamp(0.0, 1.0);
+      _reverseFromRaw = raw;
+      _reverseFromW = _forwardW(raw);
+      _reverseFromH = _forwardH(raw);
+    } else {
+      _reverseFromRaw = null;
+    }
+  }
+
   Rect get currentRect {
     final target = targetRect;
+    final raw = _animation.value.clamp(0.0, 1.0);
+    final double widthProgress;
+    final double heightProgress;
+    if (_animation.status == AnimationStatus.reverse &&
+        _reverseFromRaw != null &&
+        _reverseFromRaw! > 0.001) {
+      final u = (raw / _reverseFromRaw!).clamp(0.0, 1.0);
+      final retract = Curves.easeInCubic.transform(u);
+      widthProgress = _reverseFromW * retract;
+      heightProgress = _reverseFromH * retract;
+    } else {
+      widthProgress = _forwardW(raw);
+      heightProgress = _forwardH(raw);
+    }
     final rect = Rect.lerp(_anchor, target, progress)!;
-    // The bubble opens promptly, width first, with one small elastic settle.
-    // This clock is direction-independent, so reversing a partly open menu
-    // follows the same continuous path rather than jumping to another curve.
-    final widthProgress = const Cubic(
-      .18,
-      1.10,
-      .30,
-      1,
-    ).transform(_animation.value);
-    final heightProgress = const Cubic(
-      .22,
-      1.04,
-      .32,
-      1,
-    ).transform(_animation.value);
     final width = ui.lerpDouble(_anchor.width, target.width, widthProgress)!;
     final height = ui.lerpDouble(
       _anchor.height,
@@ -793,7 +822,11 @@ class GlassMenuStretchRender extends RenderProxyBox {
 
   void _tick() {
     markNeedsPaint();
-    markNeedsSemanticsUpdate();
+    final visible = _animation.value > 0.15;
+    if (visible != _wasVisible) {
+      _wasVisible = visible;
+      markNeedsSemanticsUpdate();
+    }
   }
 
   void update(
@@ -802,9 +835,16 @@ class GlassMenuStretchRender extends RenderProxyBox {
     RenderBox? coordinateSpace,
   ) {
     if (_animation != animation) {
-      if (attached) _animation.removeListener(_tick);
+      if (attached) {
+        _animation.removeListener(_tick);
+        _animation.removeStatusListener(_onStatus);
+      }
       _animation = animation;
-      if (attached) _animation.addListener(_tick);
+      _reverseFromRaw = null;
+      if (attached) {
+        _animation.addListener(_tick);
+        _animation.addStatusListener(_onStatus);
+      }
     }
     _anchor = anchor;
     _coordinateSpace = coordinateSpace;
@@ -815,11 +855,14 @@ class GlassMenuStretchRender extends RenderProxyBox {
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _animation.addListener(_tick);
+    _animation.addStatusListener(_onStatus);
+    _wasVisible = _animation.value > 0.15;
   }
 
   @override
   void detach() {
     _animation.removeListener(_tick);
+    _animation.removeStatusListener(_onStatus);
     super.detach();
   }
 
@@ -949,11 +992,15 @@ class GlassMenuContentsRender extends RenderBox
   double get debugSourceOpacity =>
       1 - const Interval(0, .22, curve: Curves.easeInOut).transform(_phase);
 
-  Matrix4 get _unscale => Matrix4.diagonal3Values(
-    size.width / _viewport.width,
-    size.height / _viewport.height,
-    1,
-  );
+  bool _menuWasVisible = false;
+
+  Matrix4 get _unscale => _viewport.isEmpty
+      ? Matrix4.identity()
+      : Matrix4.diagonal3Values(
+          size.width / _viewport.width,
+          size.height / _viewport.height,
+          1,
+        );
 
   Matrix4 _foregroundTransform(Offset offset) =>
       _unscale..translateByDouble(offset.dx, offset.dy, 0, 1);
@@ -974,7 +1021,11 @@ class GlassMenuContentsRender extends RenderBox
 
   void _tick() {
     markNeedsPaint();
-    markNeedsSemanticsUpdate();
+    final visible = _phase >= .34;
+    if (visible != _menuWasVisible) {
+      _menuWasVisible = visible;
+      markNeedsSemanticsUpdate();
+    }
   }
 
   void update(
@@ -1012,6 +1063,7 @@ class GlassMenuContentsRender extends RenderBox
       ancestor = ancestor.parent;
     }
     _stretch = ancestor as GlassMenuStretchRender?;
+    _menuWasVisible = _phase >= .34;
     _animation.addListener(_tick);
   }
 
@@ -1097,14 +1149,16 @@ class GlassMenuContentsRender extends RenderBox
   }
 
   @override
-  void applyPaintTransform(RenderBox child, Matrix4 transform) =>
-      transform.multiply(
-        _foregroundTransform(child == firstChild ? _menuOffset : _sourceOffset),
-      );
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    if (_viewport.isEmpty || size.isEmpty) return;
+    transform.multiply(
+      _foregroundTransform(child == firstChild ? _menuOffset : _sourceOffset),
+    );
+  }
 
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
-    if (size.isEmpty || _phase < .34) return false;
+    if (size.isEmpty || _viewport.isEmpty || _phase < .34) return false;
     final visiblePosition = Offset(
       position.dx * _viewport.width / size.width,
       position.dy * _viewport.height / size.height,
@@ -1174,6 +1228,182 @@ class GlassOverlayTransition extends StatelessWidget {
       kind: ArchivePlaneKind.sheet,
       bottomClearance: MediaQuery.viewPaddingOf(context).bottom + 24,
       child: child,
+    );
+  }
+}
+
+/// Paint-only directional spatial transition for bottom-dock tab switches.
+///
+/// Uses an opaque horizontal glide + gentle leading-edge gradient shadow on the
+/// incoming tab and a parallax slide + subtle depth scale + lightweight dimming
+/// veil on the outgoing tab — with ZERO full-screen [OpacityLayer] saveLayers
+/// so Impeller never allocates dual offscreen render targets or disturbs live
+/// liquid-glass backdrop passes.
+class TabSpatialTransition extends SingleChildRenderObjectWidget {
+  const TabSpatialTransition({
+    super.key,
+    required this.animation,
+    required this.outgoing,
+    required this.direction,
+    required super.child,
+  });
+
+  final Animation<double> animation;
+  final bool outgoing;
+  final double direction;
+
+  @override
+  TabSpatialRender createRenderObject(BuildContext context) =>
+      TabSpatialRender(animation, outgoing, direction);
+
+  @override
+  void updateRenderObject(BuildContext context, TabSpatialRender renderObject) {
+    renderObject.update(animation, outgoing, direction);
+  }
+}
+
+class TabSpatialRender extends RenderProxyBox {
+  TabSpatialRender(this._animation, this._outgoing, this._direction);
+
+  Animation<double> _animation;
+  bool _outgoing;
+  double _direction;
+  final _transformLayer = LayerHandle<TransformLayer>();
+
+  /// Always `false` — tab transitions never push a full-screen [OpacityLayer].
+  bool get debugUsesOpacityLayer => false;
+
+  double get progress =>
+      const Cubic(.22, 1.0, .36, 1.0).transform(_animation.value.clamp(0.0, 1.0));
+
+  Offset get displacement {
+    final p = progress;
+    final span = hasSize && size.width > 0 ? size.width : 360.0;
+    return _outgoing
+        ? Offset(-span * 0.22 * _direction * p, 0)
+        : Offset(span * _direction * (1.0 - p), 0);
+  }
+
+  double get scale {
+    final p = progress;
+    return _outgoing ? (1.0 - 0.018 * p) : 1.0;
+  }
+
+  /// Lightweight dimming veil alpha painted directly over the receding tab
+  /// (zero offscreen saveLayer). Always `0` for the incoming tab.
+  double get scrimAlpha => _outgoing ? (0.14 * progress).clamp(0.0, 1.0) : 0.0;
+
+  void _tick() => markNeedsPaint();
+
+  void update(Animation<double> animation, bool outgoing, double direction) {
+    if (_animation != animation) {
+      if (attached) _animation.removeListener(_tick);
+      _animation = animation;
+      if (attached) _animation.addListener(_tick);
+    }
+    _outgoing = outgoing;
+    _direction = direction;
+    markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _animation.addListener(_tick);
+  }
+
+  @override
+  void detach() {
+    _animation.removeListener(_tick);
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    _transformLayer.layer = null;
+    super.dispose();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null || size.isEmpty) return;
+    final t = _animation.value.clamp(0.0, 1.0);
+    if (!_outgoing && t >= 0.999) {
+      _transformLayer.layer = null;
+      super.paint(context, offset);
+      return;
+    }
+    if (_outgoing && t >= 0.999) {
+      _transformLayer.layer = null;
+      return;
+    }
+    final dx = displacement.dx;
+    final s = scale;
+    final Matrix4 matrix;
+    if ((s - 1.0).abs() < 1e-5) {
+      matrix = Matrix4.translationValues(dx, 0, 0);
+    } else {
+      final cx = size.width / 2;
+      final cy = size.height / 2;
+      matrix = Matrix4.identity()
+        ..setEntry(0, 0, s)
+        ..setEntry(1, 1, s)
+        ..setEntry(0, 3, dx + cx * (1.0 - s))
+        ..setEntry(1, 3, cy * (1.0 - s));
+    }
+    _transformLayer.layer = context.pushTransform(
+      needsCompositing,
+      offset,
+      matrix,
+      (ctx, off) {
+        if (!_outgoing && t > 0.001) {
+          // Lightweight leading-edge linear gradient shadow outside the
+          // incoming sheet (zero blur pass, zero saveLayer).
+          final edgeAlpha = math.sin(t * math.pi) * 0.16;
+          if (edgeAlpha > 0.002) {
+            const shadowWidth = 14.0;
+            final fromRight = _direction >= 0;
+            final shadowRect = fromRight
+                ? Rect.fromLTWH(
+                    off.dx - shadowWidth,
+                    off.dy,
+                    shadowWidth,
+                    size.height,
+                  )
+                : Rect.fromLTWH(
+                    off.dx + size.width,
+                    off.dy,
+                    shadowWidth,
+                    size.height,
+                  );
+            ctx.canvas.drawRect(
+              shadowRect,
+              Paint()
+                ..shader = LinearGradient(
+                  begin: fromRight
+                      ? Alignment.centerLeft
+                      : Alignment.centerRight,
+                  end: fromRight
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  colors: [
+                    Colors.transparent,
+                    Colors.black.withValues(alpha: edgeAlpha),
+                  ],
+                ).createShader(shadowRect),
+            );
+          }
+        }
+        super.paint(ctx, off);
+        final dim = scrimAlpha;
+        if (dim > 0.002) {
+          ctx.canvas.drawRect(
+            off & size,
+            Paint()..color = Colors.black.withValues(alpha: dim),
+          );
+        }
+      },
+      oldLayer: _transformLayer.layer,
     );
   }
 }

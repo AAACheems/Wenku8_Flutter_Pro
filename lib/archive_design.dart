@@ -12,16 +12,28 @@ abstract final class ArchiveDesign {
   static const background = Color(0xFFF4F3EF);
   static const surface = Color(0xFFFDFCFA);
   static const milk = Color(0xFFFEFDF8);
-  static const darkBackground = Color(0xFF191919);
-  static const darkSurface = Color(0xFF242424);
-  static const darkRaised = Color(0xFF2D2D2D);
-  static const darkRaisedHigh = Color(0xFF3A3A3A);
-  static const darkOutline = Color(0xFF3C3C3C);
+  static const darkBackground = Color(0xFF171716);
+  static const darkSurface = Color(0xFF212120);
+  static const darkRaised = Color(0xFF2A2A28);
+  static const darkRaisedHigh = Color(0xFF343432);
+  static const darkOutline = Color(0xFF343432);
   static const darkInk = Color(0xFFF2F2F2);
   static const darkMuted = Color(0xFFB7B7B7);
   static const darkMilk = Color(0xFFF6F6F6);
-  static const panelRadius = 4.0;
-  static const coverRadius = 3.0;
+  // Warm amber-ink editorial accent (WCAG AA >= 4.8:1 across all 5 papers).
+  static const accentWarmLight = Color(0xFF8C5324);
+  static const accentWarmDark = Color(0xFFD99F6B);
+  static const panelRadius = 12.0;
+  static const coverRadius = 6.0;
+  static const chipRadius = 10.0;
+
+  static Color accentColor(Brightness brightness) =>
+      brightness == Brightness.dark ? accentWarmDark : accentWarmLight;
+
+  static Color accentSoft(Brightness brightness) =>
+      accentColor(brightness).withValues(
+        alpha: brightness == Brightness.dark ? .16 : .10,
+      );
 
   /// A thin neutral milk layer, not a white opaque sheet or another blur pass.
   static Color glassTint(Brightness brightness, {required double opacity}) =>
@@ -32,9 +44,9 @@ abstract final class ArchiveDesign {
 
   static TextStyle codeStyle(BuildContext context, {Color? color}) => TextStyle(
     fontFamily: 'monospace',
-    fontSize: 9,
+    fontSize: 10.5,
     height: 1.35,
-    letterSpacing: 1.05,
+    letterSpacing: 0.9,
     fontWeight: FontWeight.w500,
     color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
   );
@@ -90,21 +102,28 @@ class ArchiveMasthead extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Keep the navigation landmark immediately readable; the
-                  // archive address below it performs the terminal assembly.
-                  AppText(
-                    title,
-                    maxLines: 1,
-                    style: const TextStyle(
-                      fontSize: 23,
-                      height: 1.18,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -.7,
-                      shadows: [],
+                  Semantics(
+                    header: true,
+                    child: AppText(
+                      title,
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontSize: 23,
+                        height: 1.18,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -.7,
+                        shadows: [],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 3),
-                  ArchivePart(start: .16, end: .88, child: ArchiveCode(code)),
+                  ArchivePart(
+                    start: .10,
+                    end: .78,
+                    axis: ArchiveRevealAxis.horizontal,
+                    travel: const Offset(10, 0),
+                    child: ArchiveCode(code),
+                  ),
                 ],
               ),
             ),
@@ -128,7 +147,9 @@ class ArchiveCode extends StatelessWidget {
       text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      textScaler: TextScaler.noScaling,
+      textScaler: MediaQuery.textScalerOf(
+        context,
+      ).clamp(minScaleFactor: 1.0, maxScaleFactor: 1.25),
       style: ArchiveDesign.codeStyle(
         context,
         color: color ?? (inverse ? scheme.surface : null),
@@ -205,13 +226,16 @@ class ArchiveSection extends StatelessWidget {
         ArchivePart(
           start: .16,
           end: .82,
-          child: AppText(
-            title,
-            style: const TextStyle(
-              fontSize: 18,
-              height: 1.25,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -.3,
+          child: Semantics(
+            header: true,
+            child: AppText(
+              title,
+              style: const TextStyle(
+                fontSize: 18,
+                height: 1.25,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -.3,
+              ),
             ),
           ),
         ),
@@ -233,9 +257,15 @@ class ArchiveSection extends StatelessWidget {
 
 /// Readable route title plus a restrained archive address below it.
 class ArchiveRouteTitle extends StatelessWidget {
-  const ArchiveRouteTitle({super.key, required this.title, required this.code});
+  const ArchiveRouteTitle({
+    super.key,
+    required this.title,
+    required this.code,
+    this.leadingBadge,
+  });
   final String title;
   final String code;
+  final Widget? leadingBadge;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -246,12 +276,31 @@ class ArchiveRouteTitle extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AppText(
-              title,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (leadingBadge != null) ...[
+                  leadingBadge!,
+                  const SizedBox(width: 7),
+                ],
+                Flexible(
+                  child: Semantics(
+                    header: true,
+                    child: AppText(
+                      title,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ),
+                if (leadingBadge != null) const SizedBox(width: 29),
+              ],
             ),
             const SizedBox(height: 3),
             ArchiveCode(code),
@@ -263,33 +312,80 @@ class ArchiveRouteTitle extends StatelessWidget {
 }
 
 class ArchiveRegistration extends StatelessWidget {
-  const ArchiveRegistration({super.key, required this.child, this.inset = 0});
+  const ArchiveRegistration({
+    super.key,
+    required this.child,
+    this.inset = 0,
+    this.radius = ArchiveDesign.panelRadius,
+  });
   final Widget child;
   final double inset;
+  final double radius;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    foregroundPainter: _RegistrationPainter(
-      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: .5),
-      inset: inset,
-    ),
-    child: child,
-  );
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return CustomPaint(
+      foregroundPainter: _RegistrationPainter(
+        color: Theme.of(
+          context,
+        ).colorScheme.onSurface.withValues(alpha: dark ? .11 : .18),
+        inset: inset,
+        radius: radius,
+      ),
+      child: child,
+    );
+  }
 }
 
 class _RegistrationPainter extends CustomPainter {
-  const _RegistrationPainter({required this.color, required this.inset});
+  const _RegistrationPainter({
+    required this.color,
+    required this.inset,
+    required this.radius,
+  });
   final Color color;
   final double inset;
+  final double radius;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final paint = Paint()
       ..color = color
-      ..strokeWidth = .7
+      ..strokeWidth = .85
+      ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
     final r = (Offset.zero & size).deflate(inset + .5);
+    if (r.width <= 4 || r.height <= 4) return;
+    final effectiveRadius = math.min(
+      radius,
+      math.min(r.width, r.height) / 2,
+    );
+    if (effectiveRadius >= 6.0) {
+      // Curved corner registration marks that hug rounded archive cards.
+      final diameter = effectiveRadius * 2;
+      const sweep = math.pi * .36;
+      const offset = (math.pi * .5 - sweep) / 2;
+      for (final (rect, start) in [
+        (Rect.fromLTWH(r.left, r.top, diameter, diameter), math.pi + offset),
+        (
+          Rect.fromLTWH(r.right - diameter, r.top, diameter, diameter),
+          -math.pi / 2 + offset,
+        ),
+        (
+          Rect.fromLTWH(r.right - diameter, r.bottom - diameter, diameter, diameter),
+          offset,
+        ),
+        (
+          Rect.fromLTWH(r.left, r.bottom - diameter, diameter, diameter),
+          math.pi / 2 + offset,
+        ),
+      ]) {
+        canvas.drawArc(rect, start, sweep, false, paint);
+      }
+      return;
+    }
     final length = math.min(7.0, math.min(r.width, r.height) / 3);
     if (length <= 0) return;
     for (final (corner, dx, dy) in [
@@ -310,7 +406,9 @@ class _RegistrationPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RegistrationPainter oldDelegate) =>
-      color != oldDelegate.color || inset != oldDelegate.inset;
+      color != oldDelegate.color ||
+      inset != oldDelegate.inset ||
+      radius != oldDelegate.radius;
 }
 
 /// The diagram is limited to the header margin. The reading canvas stays plain.

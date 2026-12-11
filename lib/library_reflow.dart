@@ -146,7 +146,6 @@ class LibraryReflowRender extends RenderProxyBox {
   Object get identity => id ?? this;
   final _translation = LayerHandle<TransformLayer>();
   final _clip = LayerHandle<ClipRectLayer>();
-  final _opacity = LayerHandle<OpacityLayer>();
   int _originGeneration = -1;
   Offset _targetOrigin = Offset.zero;
   Offset get _origin {
@@ -251,11 +250,20 @@ class LibraryReflowRender extends RenderProxyBox {
       _transform,
       (context, offset) {
         if (!relocate) {
-          _opacity.layer = context.pushOpacity(
+          // Use paint-only vertical clip reveal instead of OpacityLayer so live
+          // LiquidGlass row buttons inside ShelfPage never enter a saveLayer.
+          final p = _progress.clamp(0.0, 1.0);
+          if (p <= 0.001) return;
+          if (p >= 0.999) {
+            super.paint(context, offset);
+            return;
+          }
+          _clip.layer = context.pushClipRect(
+            needsCompositing,
             offset,
-            (_progress * 255).round(),
+            Rect.fromLTWH(0, 0, size.width, size.height * p),
             super.paint,
-            oldLayer: _opacity.layer,
+            oldLayer: _clip.layer,
           );
           return;
         }
@@ -286,7 +294,6 @@ class LibraryReflowRender extends RenderProxyBox {
   void dispose() {
     _translation.layer = null;
     _clip.layer = null;
-    _opacity.layer = null;
     super.dispose();
   }
 }

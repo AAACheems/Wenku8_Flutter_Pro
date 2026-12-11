@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'archive_design.dart';
 import 'archive_shelf_geometry.dart';
 import 'book_collection_layout.dart';
+import 'performance_preferences.dart';
 
 enum SkeletonLayout {
   library,
@@ -22,42 +23,105 @@ enum SkeletonLayout {
   cover,
 }
 
-/// Static placeholders: no shimmer, repeating ticker, filter or loading mascot.
-/// Decorative shapes have one accessible loading label, not separate controls.
-class LoadingSkeleton extends StatelessWidget {
+/// Restrained loading placeholders matching the exact layout geometry.
+/// Plays a gentle, finite two-cycle editorial light breathe when motion is
+/// enabled, then settles cleanly with zero idle ticker overhead.
+class LoadingSkeleton extends StatefulWidget {
   const LoadingSkeleton({
     super.key,
     required this.layout,
     this.topInset = 0,
     this.label = '正在加载',
+    this.liveRegion = false,
   });
   final SkeletonLayout layout;
   final double topInset;
   final String label;
+  final bool liveRegion;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: label,
-    liveRegion: true,
-    child: IgnorePointer(
-      child: ExcludeSemantics(
-        child: ClipRect(
-          child: RepaintBoundary(
-            child: CustomPaint(
-              key: ValueKey('skeleton-${layout.name}'),
-              painter: _SkeletonPainter(
-                layout: layout,
-                top: topInset,
-                ink: Theme.of(context).colorScheme.onSurface,
-                dark: Theme.of(context).brightness == Brightness.dark,
+  State<LoadingSkeleton> createState() => _LoadingSkeletonState();
+}
+
+class _LoadingSkeletonState extends State<LoadingSkeleton>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _breathe;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled =
+        !MediaQuery.disableAnimationsOf(context) &&
+        PerformanceScope.of(context).motion;
+    if (enabled && _breathe == null) {
+      // Finite two-cycle warm sheen sweep (3.2s total) — stays alive during
+      // typical network waits and settles cleanly to zero idle callbacks.
+      _breathe = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 3200),
+      )..forward();
+    } else if (!enabled && _breathe != null) {
+      _breathe!.dispose();
+      _breathe = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _breathe?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = Theme.of(context).colorScheme.onSurface;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    Widget paint(double phase) => CustomPaint(
+      key: ValueKey('skeleton-${widget.layout.name}'),
+      painter: _SkeletonPainter(
+        layout: widget.layout,
+        top: widget.topInset,
+        ink: ink,
+        dark: dark,
+        phase: phase,
+      ),
+      child: const SizedBox.expand(),
+    );
+    if (widget.liveRegion) {
+      return Semantics(
+        label: widget.label,
+        liveRegion: true,
+        child: IgnorePointer(
+          child: ExcludeSemantics(
+            child: ClipRect(
+              child: RepaintBoundary(
+                child: _breathe == null
+                    ? paint(0)
+                    : AnimatedBuilder(
+                        animation: _breathe!,
+                        builder: (_, _) => paint(_breathe!.value),
+                      ),
               ),
-              child: const SizedBox.expand(),
             ),
           ),
         ),
+      );
+    }
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: ClipRect(
+          child: RepaintBoundary(
+            child: _breathe == null
+                ? paint(0)
+                : AnimatedBuilder(
+                    animation: _breathe!,
+                    builder: (_, _) => paint(_breathe!.value),
+                  ),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _SkeletonPainter extends CustomPainter {
@@ -66,16 +130,38 @@ class _SkeletonPainter extends CustomPainter {
     required this.top,
     required this.ink,
     required this.dark,
+    this.phase = 0,
   });
   final SkeletonLayout layout;
   final double top;
   final Color ink;
   final bool dark;
+  final double phase;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final fill = Paint()..color = ink.withValues(alpha: dark ? .0825 : .0625);
-    void block(double x, double y, double w, double h, [double radius = 2]) {
+    final baseAlpha = dark ? .0825 : .0625;
+    final fill = Paint();
+    if (phase > 0 && phase < 1 && !size.isEmpty) {
+      // Two gentle cycles across 0..1, tapering smoothly at start and end.
+      final cycle = (phase * 2) % 1.0;
+      final envelope = math.sin(phase * math.pi);
+      final sweep = -0.35 + cycle * 1.7;
+      final peak = baseAlpha + (dark ? .042 : .032) * envelope;
+      fill.shader = LinearGradient(
+        begin: Alignment(sweep - 0.55, -0.35),
+        end: Alignment(sweep + 0.55, 0.35),
+        colors: [
+          ink.withValues(alpha: baseAlpha),
+          ink.withValues(alpha: peak),
+          ink.withValues(alpha: baseAlpha),
+        ],
+        stops: const [0.0, 0.5, 1.0],
+      ).createShader(Offset.zero & size);
+    } else {
+      fill.color = ink.withValues(alpha: baseAlpha);
+    }
+    void block(double x, double y, double w, double h, [double radius = 4]) {
       if (w <= 0 || h <= 0) return;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
@@ -245,7 +331,8 @@ class _SkeletonPainter extends CustomPainter {
       layout != oldDelegate.layout ||
       top != oldDelegate.top ||
       ink != oldDelegate.ink ||
-      dark != oldDelegate.dark;
+      dark != oldDelegate.dark ||
+      phase != oldDelegate.phase;
 }
 
 class LibrarySkeleton extends StatelessWidget {
@@ -502,7 +589,11 @@ class DetailSkeleton extends StatelessWidget {
   Widget build(BuildContext context) => const SizedBox(
     height: 310,
     width: double.infinity,
-    child: LoadingSkeleton(layout: SkeletonLayout.detail, label: '正在打开这本书'),
+    child: LoadingSkeleton(
+      layout: SkeletonLayout.detail,
+      label: '正在打开这本书',
+      liveRegion: true,
+    ),
   );
 }
 

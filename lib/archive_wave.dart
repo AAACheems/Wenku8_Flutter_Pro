@@ -38,6 +38,8 @@ class _ArchiveFileCarouselState extends State<ArchiveFileCarousel>
   ScrollController? _scroll;
   late final _WavePose _pose;
   late final ValueNotifier<int> _active;
+  int _activeDirection = 1;
+  int _activeGeneration = 0;
   int? _targetIndex;
   int _command = 0;
   bool _reduced = false;
@@ -98,6 +100,8 @@ class _ArchiveFileCarouselState extends State<ArchiveFileCarousel>
     _pose.move(_scroll!.offset / _pose.pitch);
     final lane = _pose.logicalFocus.round();
     if (_active.value != lane) {
+      _activeDirection = lane >= _active.value ? 1 : -1;
+      _activeGeneration++;
       _active.value = lane;
     }
     // One light detent on entering a centre, not continuous vibration or one
@@ -227,50 +231,81 @@ class _ArchiveFileCarouselState extends State<ArchiveFileCarousel>
                   children: [
                     SizedBox(
                       height: rowHeight,
-                      child: NotificationListener<ScrollNotification>(
-                        onNotification: (notification) {
-                          if (notification is ScrollStartNotification &&
-                              notification.dragDetails != null) {
-                            _finishEntrance();
-                            _targetIndex = null;
-                            _command++;
-                            _hapticGesture = true;
-                            _lastDetent = _pose.logicalFocus.round();
-                          } else if (notification is ScrollStartNotification &&
-                              _targetIndex != null) {
-                            _hapticGesture = true;
-                          } else if (notification is ScrollEndNotification) {
-                            _hapticGesture = false;
-                          }
-                          return false;
-                        },
-                        child: Scrollable(
-                          key: const ValueKey('archive-file-carousel'),
-                          controller: _scroll,
-                          axisDirection: AxisDirection.right,
-                          physics: widget.books.length == 1
-                              ? const NeverScrollableScrollPhysics()
-                              : _ArchiveSnapPhysics(pose: _pose),
-                          viewportBuilder: (context, offset) => _ShelfRow(
-                            offset: offset,
-                            pose: _pose,
-                            spine: spine,
-                            cover: cover,
-                            height: height,
-                            dark: dark,
-                            children: [
-                              for (var i = 0; i < _pose.poolCount; i++)
-                                _volume(
-                                  context,
-                                  widget.books[_pose.bookIndex(i)],
-                                  i,
-                                  spine,
-                                  cover,
-                                  height,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          if (!_reduced && PerformanceScope.of(context).blur)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: RepaintBoundary(
+                                  child: ValueListenableBuilder<int>(
+                                    valueListenable: _active,
+                                    builder: (context, index, _) {
+                                      final focal = widget
+                                          .books[index % widget.books.length];
+                                      return CoverAtmosphereBuilder(
+                                        novel: focal,
+                                        builder: (context, accent) =>
+                                            CoverAmbientHalo(
+                                              color: accent,
+                                              center: const Alignment(0, .15),
+                                              radius: .88,
+                                              strength: .88,
+                                            ),
+                                      );
+                                    },
+                                  ),
                                 ),
-                            ],
+                              ),
+                            ),
+                          NotificationListener<ScrollNotification>(
+                            onNotification: (notification) {
+                              if (notification is ScrollStartNotification &&
+                                  notification.dragDetails != null) {
+                                _finishEntrance();
+                                _targetIndex = null;
+                                _command++;
+                                _hapticGesture = true;
+                                _lastDetent = _pose.logicalFocus.round();
+                              } else if (notification
+                                      is ScrollStartNotification &&
+                                  _targetIndex != null) {
+                                _hapticGesture = true;
+                              } else if (notification
+                                  is ScrollEndNotification) {
+                                _hapticGesture = false;
+                              }
+                              return false;
+                            },
+                            child: Scrollable(
+                              key: const ValueKey('archive-file-carousel'),
+                              controller: _scroll,
+                              axisDirection: AxisDirection.right,
+                              physics: widget.books.length == 1
+                                  ? const NeverScrollableScrollPhysics()
+                                  : _ArchiveSnapPhysics(pose: _pose),
+                              viewportBuilder: (context, offset) => _ShelfRow(
+                                offset: offset,
+                                pose: _pose,
+                                spine: spine,
+                                cover: cover,
+                                height: height,
+                                dark: dark,
+                                children: [
+                                  for (var i = 0; i < _pose.poolCount; i++)
+                                    _volume(
+                                      context,
+                                      widget.books[_pose.bookIndex(i)],
+                                      i,
+                                      spine,
+                                      cover,
+                                      height,
+                                    ),
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                     // Only labels change at index crossings. Never rebuild the bank for
@@ -283,6 +318,7 @@ class _ArchiveFileCarouselState extends State<ArchiveFileCarousel>
                               widget.books[index % widget.books.length];
                           final scale =
                               MediaQuery.textScalerOf(context).scale(17) / 17;
+                          final dir = _activeDirection;
                           return SizedBox(
                             height:
                                 16 + 17 * 1.35 * 2 * scale + 12 * 1.4 * scale,
@@ -296,39 +332,87 @@ class _ArchiveFileCarouselState extends State<ArchiveFileCarousel>
                                 child: Row(
                                   children: [
                                     Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          AppText(
-                                            book.title,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 17,
-                                              height: 1.35,
-                                              fontWeight: FontWeight.w700,
-                                            ),
+                                      child: Align(
+                                        alignment: Alignment.topLeft,
+                                        child: AnimatedSwitcher(
+                                          duration: _reduced
+                                              ? Duration.zero
+                                              : const Duration(
+                                                  milliseconds: 220,
+                                                ),
+                                          switchInCurve: Curves.easeOutCubic,
+                                          switchOutCurve: Curves.easeInCubic,
+                                          layoutBuilder: (current, previous) =>
+                                              Stack(
+                                                alignment: Alignment.topLeft,
+                                                children: [
+                                                  ...previous,
+                                                  ?current,
+                                                ],
+                                              ),
+                                          transitionBuilder:
+                                              (child, animation) {
+                                                if (_reduced) return child;
+                                                final incoming =
+                                                    child.key ==
+                                                    ValueKey(_activeGeneration);
+                                                final slide = Tween<Offset>(
+                                                  begin: Offset(
+                                                    incoming
+                                                        ? dir * .05
+                                                        : -dir * .04,
+                                                    0,
+                                                  ),
+                                                  end: Offset.zero,
+                                                ).animate(animation);
+                                                return FadeTransition(
+                                                  opacity: animation,
+                                                  child: SlideTransition(
+                                                    position: slide,
+                                                    child: child,
+                                                  ),
+                                                );
+                                              },
+                                          child: Column(
+                                            key: ValueKey(_activeGeneration),
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              AppText(
+                                                book.title,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 17,
+                                                  height: 1.35,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                              AppText(
+                                                '${book.author} · ${book.isComplete ? '已完结' : '连载中'}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  height: 1.4,
+                                                  color: Theme.of(context)
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                          AppText(
-                                            '${book.author} · ${book.isComplete ? '已完结' : '连载中'}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              height: 1.4,
-                                              color: Theme.of(
-                                                context,
-                                              ).colorScheme.onSurfaceVariant,
-                                            ),
-                                          ),
-                                        ],
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(width: 8),
-                                    const Icon(
+                                    Icon(
                                       CupertinoIcons.arrow_up_right,
                                       size: 20,
+                                      color: ArchiveDesign.accentColor(
+                                        Theme.of(context).brightness,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -358,8 +442,16 @@ class _ArchiveFileCarouselState extends State<ArchiveFileCarousel>
                               Semantics(
                                 label:
                                     '第 ${index % widget.books.length + 1} 本，共 ${widget.books.length} 本，循环浏览',
-                                child: ArchiveCode(
-                                  '${(index % widget.books.length + 1).toString().padLeft(2, '0')} / ${widget.books.length.toString().padLeft(2, '0')}',
+                                child: AnimatedSwitcher(
+                                  duration: _reduced
+                                      ? Duration.zero
+                                      : NovelMotion.micro,
+                                  switchInCurve: Curves.easeOutCubic,
+                                  switchOutCurve: Curves.easeInCubic,
+                                  child: ArchiveCode(
+                                    key: ValueKey(_activeGeneration),
+                                    '${(index % widget.books.length + 1).toString().padLeft(2, '0')} / ${widget.books.length.toString().padLeft(2, '0')}',
+                                  ),
                                 ),
                               ),
                               IconButton(
@@ -1034,6 +1126,8 @@ class ArchiveShelfSceneRender extends RenderBox
     final ink = _dark ? ArchiveDesign.milk : const Color(0xFF8A806B);
     final depth = Offset(_cover * _WavePose.depthX, _cover * _WavePose.depthY);
     for (final i in visible) {
+      final weight = (_boxes[i] as ArchiveBoxDepthRender).debugOpenFraction;
+      final spread = Offset(-(10 + weight * 8), 10 + weight * 6);
       final origin =
           offset +
           _offset(i) +
@@ -1044,8 +1138,8 @@ class ArchiveShelfSceneRender extends RenderBox
           origin + Offset(_spine, 1.4),
           origin + Offset(_spine, 1.4) + depth,
           origin + depth,
-          origin + depth + const Offset(-10, 10),
-          origin + const Offset(-10, 10),
+          origin + depth + spread,
+          origin + spread,
         ], true);
       canvas.drawPath(
         path,
@@ -1053,7 +1147,10 @@ class ArchiveShelfSceneRender extends RenderBox
           ..shader = LinearGradient(
             begin: Alignment.topRight,
             end: Alignment.bottomLeft,
-            colors: [ink.withValues(alpha: .10), ink.withValues(alpha: 0)],
+            colors: [
+              ink.withValues(alpha: .10 + weight * (_dark ? .08 : .07)),
+              ink.withValues(alpha: 0),
+            ],
           ).createShader(path.getBounds()),
       );
     }
@@ -1340,6 +1437,31 @@ class ArchiveBoxDepthRender extends RenderBox
         ..color = (_dark ? ArchiveDesign.darkMilk : const Color(0xFF9A927F))
             .withValues(alpha: .24),
     );
+    final openWeight = debugOpenFraction;
+    if (openWeight > .02) {
+      final origin = offset + _origin;
+      final front = origin + Offset(_spine, _spine * .10);
+      final back =
+          front + Offset(_cover * _WavePose.depthX, _cover * _WavePose.depthY);
+      context.canvas.drawLine(
+        origin,
+        front,
+        Paint()
+          ..strokeWidth = .85
+          ..color = (_dark ? Colors.white : const Color(0xFFFFFDF8)).withValues(
+            alpha: (_dark ? .22 : .72) * openWeight,
+          ),
+      );
+      context.canvas.drawLine(
+        front,
+        back,
+        Paint()
+          ..strokeWidth = .7
+          ..color = (_dark ? Colors.white : const Color(0xFFFFFDF8)).withValues(
+            alpha: (_dark ? .14 : .48) * openWeight,
+          ),
+      );
+    }
     _spineLayer.layer = context.pushTransform(
       needsCompositing,
       offset,

@@ -3,10 +3,13 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' show Theme;
-import 'package:liquid_glass_easy/liquid_glass_easy.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import 'easy_glass.dart';
 import 'glass_sampling_budget.dart';
@@ -25,22 +28,56 @@ abstract final class NativeEffects {
   static ui.FragmentProgram? _glass;
   static ui.Image? _srgbLut;
   static Future<void>? _loading;
+  static bool _easyPrepared = false;
+  static bool _easyWarmed = false;
 
   static Future<void> prepare() {
     if (!ui.ImageFilter.isShaderFilterSupported) return Future.value();
     return _loading ??= _load();
   }
 
+  /// Warms Android `liquid_glass_widgets` fragment shaders lazily AFTER the
+  /// first frame renders so startup never contends with image decoding while
+  /// eliminating first-visit shader-compilation jank on tab/route transitions.
+  static Future<void> warmUpAfterFirstFrame() async {
+    if (!easyGlass ||
+        _easyWarmed ||
+        kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        !ui.ImageFilter.isShaderFilterSupported) {
+      return;
+    }
+    _easyWarmed = true;
+    await SchedulerBinding.instance.scheduleTask<void>(
+      () => lgw.LiquidGlassWidgets.initialize(
+        enablePerformanceMonitor: false,
+        warmUpMode: lgw.GlassWarmUpMode.always,
+      ),
+      Priority.idle,
+    );
+  }
+
   static Future<void> _load() async {
-    if (easyGlass) await LiquidGlassShaders.ensureLoaded();
+    if (easyGlass) {
+      await lgw.LiquidGlassWidgets.initialize(enablePerformanceMonitor: false);
+      _easyPrepared = true;
+      return;
+    }
     final lut = _makeSrgbLut();
-    final programs = await Future.wait([
-      ui.FragmentProgram.fromAsset('shaders/continuous_blur.frag'),
-      ui.FragmentProgram.fromAsset('shaders/analytic_glass.frag'),
-    ]);
+    final progressive = await ui.FragmentProgram.fromAsset(
+      'shaders/continuous_blur.frag',
+    );
+    ui.FragmentProgram? glassProgram;
+    try {
+      glassProgram = await ui.FragmentProgram.fromAsset(
+        'shaders/analytic_glass.frag',
+      );
+    } catch (_) {
+      glassProgram = null;
+    }
     _srgbLut = await lut;
-    _progressive = programs[0];
-    _glass = programs[1];
+    _progressive = progressive;
+    _glass = glassProgram;
     // Compile the broad-panel Gaussian/downsample pipelines before the first
     // menu gesture, not halfway through its opening animation. GPU-only scratch
     // content; no app frame capture or pixel readback.
@@ -132,18 +169,20 @@ abstract final class NativeEffects {
       cull,
       1,
     ], lut: true);
-    drawFiltered(glass());
+    if (_glass != null) drawFiltered(glass());
     // Match the composed graph as well: an intermediate MSAA render target can
     // select a different GPU pipeline from a standalone saveLayer filter.
-    drawFiltered(
-      ui.ImageFilter.compose(
-        outer: glass(),
-        inner: ui.ImageFilter.compose(
-          outer: blur(1, 0, 0, 1.05),
-          inner: blur(0, 0, 0, 1.05),
+    if (_glass != null) {
+      drawFiltered(
+        ui.ImageFilter.compose(
+          outer: glass(),
+          inner: ui.ImageFilter.compose(
+            outer: blur(1, 0, 0, 1.05),
+            inner: blur(0, 0, 0, 1.05),
+          ),
         ),
-      ),
-    );
+      );
+    }
     drawFiltered(
       ui.ImageFilter.compose(
         outer: ui.ImageFilter.compose(
@@ -156,16 +195,18 @@ abstract final class NativeEffects {
         ),
       ),
     );
-    drawFiltered(
-      ui.ImageFilter.compose(
-        outer: glass(),
-        inner: ui.ImageFilter.blur(
-          sigmaX: 32,
-          sigmaY: 32,
-          tileMode: ui.TileMode.clamp,
+    if (_glass != null) {
+      drawFiltered(
+        ui.ImageFilter.compose(
+          outer: glass(),
+          inner: ui.ImageFilter.blur(
+            sigmaX: 32,
+            sigmaY: 32,
+            tileMode: ui.TileMode.clamp,
+          ),
         ),
-      ),
-    );
+      );
+    }
     final picture = recorder.endRecording();
     final warmup = await picture.toImage(32, 32);
     warmup.dispose();
@@ -239,7 +280,11 @@ class _NativeGlassGroupState extends State<NativeGlassGroup> {
       child: widget.child,
     );
     return NativeEffects.easyGlass
-        ? LiquidGlassBatch(enabled: enabled, child: scope)
+        ? lgw.GlassBackdropGroup(
+            enabled: enabled,
+            joinEnclosing: widget.inherit,
+            child: scope,
+          )
         : scope;
   }
 
@@ -283,7 +328,7 @@ class _NativeScrollEdgeGroupState extends State<NativeScrollEdgeGroup> {
     final enabled =
         widget.enabled &&
         const bool.fromEnvironment('SCROLL_EDGE_BATCH', defaultValue: true);
-    final child = LiquidGlassScrollEdgeGroup(
+    final child = EasyScrollEdgeGroup(
       enabled: enabled,
       child: widget.child,
     );
@@ -442,10 +487,13 @@ class _NativeBackdropState extends State<NativeBackdrop> {
     final needsRuntime = widget.effect == NativeEffect.progressive
         ? preferences.edgeBlur && widget.blur > 0
         : preferences.glass && widget.thickness > 0;
+    final needsPrepare = NativeEffects.easyGlass
+        ? !NativeEffects._easyPrepared
+        : NativeEffects._glass == null;
     if (needsRuntime &&
         !_preparing &&
         ui.ImageFilter.isShaderFilterSupported &&
-        NativeEffects._glass == null) {
+        needsPrepare) {
       _preparing = true;
       NativeEffects.prepare().then(
         (_) {
@@ -480,12 +528,49 @@ class _NativeBackdropState extends State<NativeBackdrop> {
           ? widget.morph?.resolve(widget.morph!.blur, widget.blur) ??
                 widget.blur
           : 0.0;
+      final dark = Theme.of(context).brightness == Brightness.dark;
       final surface = Theme.of(context).colorScheme.surface;
+      // In dark mode, route widget.tint through EasyGlassOptics.darkSmokedBase
+      // and chromatic damping (matching live EasyGlass) so selected/destructive
+      // lightweight plates preserve WCAG AA >= 4.5:1 contrast.
+      final ui.Color effectiveTint;
+      if (dark) {
+        final rawA = widget.tint.a.clamp(0.0, 1.0);
+        final damped = ui.Color.lerp(
+          EasyGlassOptics.darkSmokedBase,
+          widget.tint.withValues(alpha: 1.0),
+          0.42,
+        )!;
+        effectiveTint = damped.withValues(
+          alpha: EasyGlassOptics.resolveBodyAlpha(
+            rawOpacity: rawA,
+            isDark: true,
+          ),
+        );
+      } else {
+        effectiveTint = widget.tint;
+      }
       final tint = ui.Color.alphaBlend(
-        widget.tint,
-        surface.withValues(alpha: sigma > 0 ? .72 : .96),
+        effectiveTint,
+        surface.withValues(alpha: sigma > 0 ? .74 : .95),
       );
-      Widget content = ColoredBox(color: tint, child: widget.child);
+      Widget content = DecoratedBox(
+        decoration: BoxDecoration(
+          color: tint,
+          borderRadius: widget.morph == null
+              ? BorderRadius.circular(widget.radius)
+              : null,
+          border: widget.morph == null
+              ? Border.all(
+                  color: dark
+                      ? const ui.Color(0x26FFFFFF)
+                      : const ui.Color(0xD1FFFFFF),
+                  width: .9,
+                )
+              : null,
+        ),
+        child: widget.child,
+      );
       if (sigma > 0) {
         content = BackdropFilter(
           filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
@@ -552,9 +637,9 @@ class _NativeBackdropState extends State<NativeBackdrop> {
           tint: config.tint,
           emission: config.emission,
           activation: config.activation,
-          independent:
-              config.preserveOptics || morph != null || config.activation > 0,
+          independent: config.preserveOptics || morph != null,
           physicalOptics: config.preserveOptics,
+          dark: Theme.of(context).brightness == Brightness.dark,
           child: config.child,
         );
         return config.preserveOptics
@@ -688,6 +773,9 @@ class _MorphGlassClipper extends CustomClipper<ui.RRect> {
       box.getTransformTo(null),
       ui.Offset.zero & size,
     );
+    if (size.isEmpty || rect.width <= 0 || rect.height <= 0) {
+      return ui.RRect.zero;
+    }
     final radius = math.min(
       config.morph?.resolve(config.morph!.radius, config.radius) ??
           config.radius,

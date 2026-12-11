@@ -5,66 +5,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:liquid_glass_easy/liquid_glass_easy.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:path_provider/path_provider.dart';
+import 'package:wenku8_flutter/easy_glass.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('package optics retain pixels across shapes, blur and transforms', (
     tester,
   ) async {
-    await LiquidGlassShaders.ensureLoaded();
+    await lgw.LiquidGlassWidgets.initialize(enablePerformanceMonitor: false);
     expect(ui.ImageFilter.isShaderFilterSupported, isTrue);
     final key = GlobalKey();
-    for (final (name, shape, blur, scale, angle, batch) in [
-      (
-        'clear',
-        const LiquidGlassShape.roundedRectangle(cornerRadius: 28),
-        0.0,
-        1.0,
-        0.0,
-        false,
-      ),
-      (
-        'frosted',
-        const LiquidGlassShape.roundedRectangle(cornerRadius: 28),
-        8.0,
-        1.0,
-        0.0,
-        false,
-      ),
-      (
-        'batched-frosted',
-        const LiquidGlassShape.roundedRectangle(cornerRadius: 28),
-        8.0,
-        1.0,
-        0.0,
-        true,
-      ),
-      (
-        'continuous',
-        const LiquidGlassShape.continuousRoundedRectangle(cornerRadius: 32),
-        0.0,
-        1.0,
-        0.0,
-        false,
-      ),
-      (
-        'squircle-moving',
-        const LiquidGlassShape.squircle(cornerRadius: 36),
-        3.0,
-        .53,
-        .18,
-        false,
-      ),
-      (
-        'small-morph',
-        const LiquidGlassShape.roundedRectangle(cornerRadius: 36),
-        1.0,
-        .12,
-        0.0,
-        false,
-      ),
+    for (final (name, radius, blur, scale, angle, batch) in [
+      ('clear', 28.0, 0.0, 1.0, 0.0, false),
+      ('frosted', 28.0, 8.0, 1.0, 0.0, false),
+      ('batched-frosted', 28.0, 8.0, 1.0, 0.0, true),
+      ('continuous', 32.0, 0.0, 1.0, 0.0, false),
+      ('squircle-moving', 36.0, 3.0, .53, .18, false),
+      ('small-morph', 36.0, 1.0, .12, 0.0, false),
     ]) {
       await tester.pumpWidget(
         RepaintBoundary(
@@ -72,7 +31,7 @@ void main() {
           child: MaterialApp(
             debugShowCheckedModeBanner: false,
             home: Scaffold(
-              body: LiquidGlassBatch(
+              body: lgw.GlassBackdropGroup(
                 enabled: batch,
                 child: Stack(
                   children: [
@@ -90,21 +49,16 @@ void main() {
                           child: SizedBox(
                             width: 270,
                             height: 164,
-                            child: LiquidGlassLens(
+                            child: EasyGlassSurface(
                               key: ValueKey(name),
-                              style: LiquidGlassStyle(
-                                shape: shape,
-                                blur: blur,
-                                refractionIndex: 1.022,
-                                refractionWidth: 20,
-                                color: const Color(0x0afffdf8),
-                                specular: const LiquidGlassLight.specular(
-                                  thickness: 1.5,
-                                  intensity: .12,
-                                  oppositeIntensity: 0,
-                                ),
-                                glow: const LiquidGlassLight.glow(intensity: 0),
-                              ),
+                              radius: radius,
+                              thickness: 20,
+                              blur: blur,
+                              refractiveIndex: 1.45,
+                              tint: const Color(0x0afffdf8),
+                              emission: 0,
+                              activation: 0,
+                              independent: !batch,
                               child: const SizedBox.expand(),
                             ),
                           ),

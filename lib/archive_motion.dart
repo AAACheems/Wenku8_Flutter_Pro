@@ -314,10 +314,58 @@ class ArchivePlaneRender extends _ArchiveAnimatedRender {
   double _bottomClearance;
   final _clipLayer = LayerHandle<ClipPathLayer>();
   final _transformLayer = LayerHandle<TransformLayer>();
+  double? _reverseFromRaw;
+  double _reverseFromVisual = 1.0;
+  bool _wasVisible = false;
 
-  // The same path is used when reversed midway: no status-dependent jump.
-  double get progress =>
-      const Cubic(.18, .72, .18, 1).transform(animation.value.clamp(0.0, 1.0));
+  static double _forwardCurve(double raw) =>
+      const Cubic(.18, .72, .18, 1).transform(raw.clamp(0.0, 1.0));
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.reverse) {
+      final raw = animation.value.clamp(0.0, 1.0);
+      _reverseFromRaw = raw;
+      _reverseFromVisual = _forwardCurve(raw);
+    } else {
+      _reverseFromRaw = null;
+    }
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    animation.addStatusListener(_onStatus);
+    _wasVisible = progress > 0.05;
+  }
+
+  @override
+  void detach() {
+    animation.removeStatusListener(_onStatus);
+    super.detach();
+  }
+
+  @override
+  void tick() {
+    markNeedsPaint();
+    final visible = progress > 0.05;
+    if (visible != _wasVisible) {
+      _wasVisible = visible;
+      markNeedsSemanticsUpdate();
+    }
+  }
+
+  // Latched reversal normalization: C0-continuous when reversed mid-flight,
+  // while settled exits depart promptly on Curves.easeInCubic (no 150ms stall).
+  double get progress {
+    final raw = animation.value.clamp(0.0, 1.0);
+    if (animation.status == AnimationStatus.reverse &&
+        _reverseFromRaw != null &&
+        _reverseFromRaw! > 0.001) {
+      final u = (raw / _reverseFromRaw!).clamp(0.0, 1.0);
+      return _reverseFromVisual * Curves.easeInCubic.transform(u);
+    }
+    return _forwardCurve(raw);
+  }
 
   Offset get displacement => switch (_kind) {
     ArchivePlaneKind.incoming => Offset(
@@ -329,7 +377,7 @@ class ArchivePlaneRender extends _ArchiveAnimatedRender {
       -4 * progress,
     ),
     ArchivePlaneKind.sheet => Offset(
-      -18 * (1 - progress),
+      -10 * (1 - progress),
       (size.height + _bottomClearance) * (1 - progress),
     ),
   };
@@ -355,7 +403,12 @@ class ArchivePlaneRender extends _ArchiveAnimatedRender {
     double direction,
     double bottomClearance,
   ) {
-    updateAnimation(value);
+    if (animation != value) {
+      if (attached) animation.removeStatusListener(_onStatus);
+      updateAnimation(value);
+      _reverseFromRaw = null;
+      if (attached) animation.addStatusListener(_onStatus);
+    }
     _kind = kind;
     _direction = direction;
     _bottomClearance = bottomClearance;

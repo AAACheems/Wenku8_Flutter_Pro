@@ -145,14 +145,45 @@ class GlassReflectionPainter extends CustomPainter {
 
 /// Painted AFTER the glass, outside its silhouette. A backdrop filter must
 /// never refract its own cast shadow into a metallic-looking dark rim.
+///
+/// Records each `(size, radius, quantizedAlpha)` silhouette into an LRU
+/// [ui.Picture] cache so repeated button/dock repaints replay the cast shadow
+/// without rebuilding paths or re-invoking [MaskFilter.blur] geometry setup.
 class GlassShadowPainter extends CustomPainter {
   const GlassShadowPainter({required this.radius, required this.alpha});
 
   final double radius;
   final double alpha;
+  static final _pictures = <(Size, double, int), ui.Picture>{};
+
+  static int get debugCacheSize => _pictures.length;
+
+  static void clearCache() {
+    for (final picture in _pictures.values) {
+      picture.dispose();
+    }
+    _pictures.clear();
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || alpha <= 0.001) return;
+    final alphaKey = (alpha * 1000).round();
+    final key = (size, radius, alphaKey);
+    var picture = _pictures.remove(key);
+    if (picture == null) {
+      final recorder = ui.PictureRecorder();
+      _paintShadow(Canvas(recorder), size);
+      picture = recorder.endRecording();
+    }
+    _pictures[key] = picture;
+    if (_pictures.length > 48) {
+      _pictures.remove(_pictures.keys.first)!.dispose();
+    }
+    canvas.drawPicture(picture);
+  }
+
+  void _paintShadow(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     final silhouette = RRect.fromRectAndRadius(rect, Radius.circular(radius));
     final outside = Path()

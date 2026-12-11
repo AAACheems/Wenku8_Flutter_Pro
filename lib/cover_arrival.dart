@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-import 'archive_motion.dart';
+import 'motion_ui.dart';
 
 /// Wait for a decoded frame, then replace the static skeleton with one shallow
 /// diagonal cut. Recycled rows and Hero destinations reuse the presented frame.
@@ -37,11 +37,17 @@ class _CoverArrivalState extends State<CoverArrival>
   bool _started = false;
   bool _done = false;
   bool _queued = false;
+  bool _disableAnimations = false;
+  bool _tickerEnabled = true;
+  bool _routeCurrent = true;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _disableAnimations = MediaQuery.disableAnimationsOf(context);
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
     final route = ModalRoute.of(context);
+    _routeCurrent = route?.isCurrent != false;
     final animation = route?.animation;
     if (_routeAnimation != animation) {
       _routeAnimation?.removeStatusListener(_routeChanged);
@@ -49,7 +55,7 @@ class _CoverArrivalState extends State<CoverArrival>
       animation?.addStatusListener(_routeChanged);
     }
     // Do not combine an unfinished face reveal with a new paper flight.
-    if (_started && route?.isCurrent == false) {
+    if (_started && !_routeCurrent) {
       _finish();
     } else {
       _prepare();
@@ -86,8 +92,7 @@ class _CoverArrivalState extends State<CoverArrival>
       _done = true;
       return;
     }
-    if (CoverArrival.wasPresented(widget.bytes) ||
-        MediaQuery.disableAnimationsOf(context)) {
+    if (CoverArrival.wasPresented(widget.bytes) || _disableAnimations) {
       _finish();
       return;
     }
@@ -104,8 +109,8 @@ class _CoverArrivalState extends State<CoverArrival>
   }
 
   bool get _routeReady =>
-      TickerMode.valuesOf(context).enabled &&
-      ModalRoute.of(context)?.isCurrent != false &&
+      _tickerEnabled &&
+      _routeCurrent &&
       (_routeAnimation == null ||
           _routeAnimation!.status == AnimationStatus.completed);
 
@@ -114,7 +119,7 @@ class _CoverArrivalState extends State<CoverArrival>
     _clock ??=
         AnimationController(
           vsync: this,
-          duration: const Duration(milliseconds: 420),
+          duration: NovelMotion.reveal,
         )..addStatusListener((status) {
           if (status == AnimationStatus.completed && mounted) {
             setState(_finish);

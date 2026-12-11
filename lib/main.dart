@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_ui.dart';
@@ -111,15 +112,23 @@ Future<void> main() async {
         )
       : null;
   runApp(
-    NovelApp(
-      state: state,
-      repository: repository,
-      features: features,
-      listening: listening,
-      network: network,
-      updates: defaultTargetPlatform == TargetPlatform.android
-          ? AppUpdates(preferences: await SharedPreferences.getInstance())
-          : null,
+    lgw.LiquidGlassWidgets.wrap(
+      brightnessResolver: Theme.maybeBrightnessOf,
+      child: NovelApp(
+        state: state,
+        repository: repository,
+        features: features,
+        listening: listening,
+        network: network,
+        updates:
+            defaultTargetPlatform == TargetPlatform.android &&
+                const bool.fromEnvironment(
+                  'ENABLE_APP_UPDATES',
+                  defaultValue: false,
+                )
+            ? AppUpdates(preferences: await SharedPreferences.getInstance())
+            : null,
+      ),
     ),
   );
   if (listening != null) {
@@ -128,6 +137,11 @@ Future<void> main() async {
     unawaited(prepareListeningService(listening).catchError((Object _) {}));
   }
   if (features != null) unawaited(features.account.initialize());
+  if (state.performance.needsRuntimeEffects) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(NativeEffects.warmUpAfterFirstFrame().catchError((Object _) {}));
+    });
+  }
 }
 
 class NovelApp extends StatefulWidget {
@@ -231,26 +245,30 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
           themeAnimationCurve: NovelMotion.ease,
           builder: (context, child) {
             final media = MediaQuery.of(context);
+            final brightness = Theme.of(context).brightness;
+            final reduceMotion =
+                media.disableAnimations || state.effectiveReduceMotion;
             final content = PerformanceScope(
               preferences: state.performance,
               child: MediaQuery(
-                data: media.copyWith(
-                  disableAnimations:
-                      media.disableAnimations || state.effectiveReduceMotion,
-                ),
-                child: AnnotatedRegion<SystemUiOverlayStyle>(
-                  value: novelSystemUiStyle(Theme.of(context).brightness),
-                  child: AnimatedBuilder(
-                    animation: state.glassChanges,
-                    child: child,
-                    builder: (context, child) => GlassAppearance(
-                      blur: state.glassBlur,
-                      opacity: state.glassOpacity,
-                      child: ListeningScope(
-                        controller: listening,
-                        child: WenkuFeaturesScope(
-                          features: features,
-                          child: child!,
+                data: media.copyWith(disableAnimations: reduceMotion),
+                child: lgw.GlassTheme(
+                  data: lgw.GlassThemeData.ios26(brightness: brightness),
+                  child: lgw.GlassAccessibilityScope(
+                    reduceMotion: reduceMotion,
+                    reduceTransparency: media.highContrast,
+                    child: AnnotatedRegion<SystemUiOverlayStyle>(
+                      value: novelSystemUiStyle(brightness),
+                      child: GlassAppearanceSource(
+                        changes: state.glassChanges,
+                        blur: () => state.glassBlur,
+                        opacity: () => state.glassOpacity,
+                        child: ListeningScope(
+                          controller: listening,
+                          child: WenkuFeaturesScope(
+                            features: features,
+                            child: child!,
+                          ),
                         ),
                       ),
                     ),
@@ -273,11 +291,15 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
               if (MediaQuery.sizeOf(context).isEmpty) {
                 return const SizedBox.shrink();
               }
-              return RepaintBoundary(
-                child: HomeShell(
-                  state: state,
-                  repository: repository,
-                  network: widget.network,
+              return RouteGlassAppearance(
+                child: RepaintBoundary(
+                  child: GlassSheetDepthHost(
+                    child: HomeShell(
+                      state: state,
+                      repository: repository,
+                      network: widget.network,
+                    ),
+                  ),
                 ),
               );
             },

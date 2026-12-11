@@ -137,7 +137,7 @@ void main() {
             matching: find.byType(NativeBackdrop),
           ),
         );
-        expect(overlay.blur, strength.clamp(0, 12));
+        expect(overlay.blur, strength);
         expect(
           tester.widget<ProgressiveBlur>(find.byType(ProgressiveBlur)).maxSigma,
           strength,

@@ -1,7 +1,11 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'dart:math' as math;
 
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'archive_design.dart';
 import 'library_state.dart';
 import 'reader_preferences.dart';
 
@@ -176,15 +180,95 @@ class ReaderBrightnessGesture extends StatefulWidget {
 class _ReaderBrightnessGestureState extends State<ReaderBrightnessGesture> {
   double? _base;
   double _delta = 0;
+  double _slop = 0;
+  bool _active = false;
   int _ticket = 0;
+  OverlayEntry? _hudEntry;
+  final _hudLevel = ValueNotifier<double?>(null);
+
+  void _showHud(double value) {
+    _hudLevel.value = value;
+    if (_hudEntry != null || !mounted) return;
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+    _hudEntry = OverlayEntry(
+      builder: (context) {
+        final scheme = Theme.of(context).colorScheme;
+        return IgnorePointer(
+          child: Center(
+            child: ValueListenableBuilder<double?>(
+              valueListenable: _hudLevel,
+              builder: (context, level, _) {
+                if (level == null) return const SizedBox.shrink();
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.surface.withValues(alpha: .90),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: scheme.outlineVariant.withValues(alpha: .65),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: scheme.brightness == Brightness.dark ? .35 : .12,
+                        ),
+                        blurRadius: 18,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          CupertinoIcons.sun_max_fill,
+                          size: 16,
+                          color: ArchiveDesign.accentColor(scheme.brightness),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '亮度 ${(level * 100).round()}%',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+    overlay.insert(_hudEntry!);
+  }
+
+  void _removeHud() {
+    _hudEntry?.remove();
+    _hudEntry = null;
+    _hudLevel.value = null;
+  }
+
   void _apply(bool persist) {
     final base = _base;
-    if (base == null || !mounted) return;
+    if (base == null || !mounted || !_active) return;
     final height = MediaQuery.sizeOf(context).height;
+    final next = (base - _delta / math.max(180.0, height * .62))
+        .clamp(.03, 1.0)
+        .toDouble();
+    if (!persist) _showHud(next);
     widget.onChanged(
-      widget.state.readerPreferences.copyWith(
-        brightness: (base - _delta / height).clamp(.03, 1.0),
-      ),
+      widget.state.readerPreferences.copyWith(brightness: next),
       persist,
     );
   }
@@ -192,6 +276,8 @@ class _ReaderBrightnessGestureState extends State<ReaderBrightnessGesture> {
   Future<void> _start() async {
     final ticket = ++_ticket;
     _delta = 0;
+    _slop = 0;
+    _active = false;
     _base = widget.state.readerPreferences.brightness;
     if (_base == null) {
       try {
@@ -212,6 +298,15 @@ class _ReaderBrightnessGestureState extends State<ReaderBrightnessGesture> {
     _apply(true);
     _ticket++;
     _base = null;
+    _active = false;
+    _removeHud();
+  }
+
+  @override
+  void dispose() {
+    _removeHud();
+    _hudLevel.dispose();
+    super.dispose();
   }
 
   @override
@@ -224,7 +319,14 @@ class _ReaderBrightnessGestureState extends State<ReaderBrightnessGesture> {
             behavior: HitTestBehavior.translucent,
             onVerticalDragStart: (_) => _start(),
             onVerticalDragUpdate: (details) {
-              _delta += details.delta.dy;
+              if (!_active) {
+                _slop += details.delta.dy;
+                if (_slop.abs() < 8) return;
+                _active = true;
+                _delta = _slop - _slop.sign * 8;
+              } else {
+                _delta += details.delta.dy;
+              }
               _apply(false);
             },
             onVerticalDragEnd: (_) => _end(),

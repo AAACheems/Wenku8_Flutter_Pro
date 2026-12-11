@@ -6,11 +6,14 @@ import 'dart:ui' show ImageFilter, TileMode;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:liquid_glass_easy/liquid_glass_easy.dart' as easy;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import 'archive_design.dart';
 import 'catalog.dart';
+import 'easy_glass.dart';
 import 'local_book_media.dart';
 import 'cover_arrival.dart';
 import 'glass_optics.dart';
@@ -24,17 +27,69 @@ import 'motion_ui.dart';
 import 'native_effects.dart';
 import 'performance_preferences.dart';
 import 'scroll_edge_blur.dart';
+import 'ui_notifiers.dart';
 
 export 'scroll_edge_blur.dart' show ProgressiveBlur, ScrollEdgeProfile;
+export 'easy_glass.dart'
+    show EasyGlassHoistedLayer, GlassMotionQualityScope, RouteGlassMotionScope;
 export 'loading_ui.dart';
 export 'motion_ui.dart';
 export 'archive_design.dart';
+export 'cover_atmosphere.dart';
 export 'glass_controls.dart';
 
 const ink = Color(0xFF181818);
 const accent = Color(0xFF202020);
 const canvas = ArchiveDesign.background;
 const hairline = Color(0xFFD8DBD5);
+
+/// Immutable source of live glass appearance settings placed above [Navigator].
+/// Individual routes subscribe via [RouteGlassAppearance] only while visible
+/// (`TickerMode` enabled), so dragging appearance sliders never triggers
+/// background rebuilds across covered offstage routes.
+class GlassAppearanceSource extends InheritedWidget {
+  const GlassAppearanceSource({
+    super.key,
+    required this.changes,
+    required this.blur,
+    required this.opacity,
+    required super.child,
+  });
+
+  final Listenable changes;
+  final double Function() blur;
+  final double Function() opacity;
+
+  static GlassAppearanceSource? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<GlassAppearanceSource>();
+
+  @override
+  bool updateShouldNotify(GlassAppearanceSource oldWidget) =>
+      !identical(changes, oldWidget.changes);
+}
+
+/// Bridges [GlassAppearanceSource] into a per-route [GlassAppearance] scoped by
+/// [ActiveListenableBuilder] so covered routes stay completely quiet during
+/// live appearance slider drags and sync once on returning to the foreground.
+class RouteGlassAppearance extends StatelessWidget {
+  const RouteGlassAppearance({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final source = GlassAppearanceSource.maybeOf(context);
+    if (source == null) return child;
+    return ActiveListenableBuilder(
+      listenable: source.changes,
+      builder: (context) => GlassAppearance(
+        blur: source.blur(),
+        opacity: source.opacity(),
+        child: child,
+      ),
+    );
+  }
+}
 
 /// Live appearance values are shared by controls, navigation and scroll edges.
 class GlassAppearance extends InheritedWidget {
@@ -48,9 +103,20 @@ class GlassAppearance extends InheritedWidget {
   final double blur;
   final double opacity;
 
-  static GlassAppearance of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<GlassAppearance>() ??
-      const GlassAppearance(child: SizedBox.shrink());
+  static GlassAppearance of(BuildContext context) {
+    final direct = context
+        .dependOnInheritedWidgetOfExactType<GlassAppearance>();
+    if (direct != null) return direct;
+    final source = GlassAppearanceSource.maybeOf(context);
+    if (source != null) {
+      return GlassAppearance(
+        blur: source.blur(),
+        opacity: source.opacity(),
+        child: const SizedBox.shrink(),
+      );
+    }
+    return const GlassAppearance(child: SizedBox.shrink());
+  }
 
   static Color tintOf(BuildContext context, {required double opacity}) =>
       Theme.of(context).extension<GlassPalette>()?.tint ??
@@ -92,20 +158,31 @@ ThemeData novelTheme(Brightness brightness, {String? fontFamily}) {
     onSurface: dark ? ArchiveDesign.darkInk : ink,
     onSurfaceVariant: dark ? ArchiveDesign.darkMuted : const Color(0xFF646B62),
   );
+  final warmAccent = ArchiveDesign.accentColor(brightness);
+  final warmSoft = ArchiveDesign.accentSoft(brightness);
   final scheme = dark
       ? baseScheme.copyWith(
+          secondary: warmAccent,
+          onSecondary: ink,
+          secondaryContainer: warmSoft,
+          onSecondaryContainer: ArchiveDesign.darkInk,
           surfaceDim: ArchiveDesign.darkBackground,
           surfaceBright: ArchiveDesign.darkRaisedHigh,
           surfaceContainerLowest: ArchiveDesign.darkBackground,
           surfaceContainerLow: ArchiveDesign.darkSurface,
           surfaceContainer: ArchiveDesign.darkRaised,
-          surfaceContainerHigh: const Color(0xFF333333),
+          surfaceContainerHigh: const Color(0xFF2F2F2D),
           surfaceContainerHighest: ArchiveDesign.darkRaisedHigh,
-          outline: const Color(0xFF7A7A7A),
+          outline: const Color(0xFF4A4A48),
           outlineVariant: ArchiveDesign.darkOutline,
           surfaceTint: Colors.transparent,
         )
-      : baseScheme;
+      : baseScheme.copyWith(
+          secondary: warmAccent,
+          onSecondary: Colors.white,
+          secondaryContainer: warmSoft,
+          onSecondaryContainer: ink,
+        );
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
@@ -124,13 +201,58 @@ ThemeData novelTheme(Brightness brightness, {String? fontFamily}) {
       displayColor: dark ? ArchiveDesign.darkInk : ink,
     ),
     dividerColor: dark ? ArchiveDesign.darkOutline : hairline,
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+      },
+    ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: scheme.surface,
+      fillColor: dark ? const Color(0xFF1B1B1A) : scheme.surface,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
         borderSide: BorderSide(
-          color: dark ? ArchiveDesign.darkOutline : hairline,
+          color: dark ? Colors.white.withValues(alpha: .10) : hairline,
+          width: .85,
+        ),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+        borderSide: BorderSide(
+          color: dark ? Colors.white.withValues(alpha: .10) : hairline,
+          width: .85,
+        ),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+        borderSide: BorderSide(
+          color: warmAccent.withValues(alpha: dark ? .72 : .60),
+          width: 1.2,
+        ),
+      ),
+      disabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+        borderSide: BorderSide(
+          color: dark
+              ? Colors.white.withValues(alpha: .05)
+              : hairline.withValues(alpha: .6),
+          width: .75,
+        ),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+        borderSide: BorderSide(
+          color: scheme.error.withValues(alpha: .72),
+          width: .9,
+        ),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+        borderSide: BorderSide(
+          color: scheme.error.withValues(alpha: .88),
+          width: 1.2,
         ),
       ),
     ),
@@ -150,13 +272,24 @@ ThemeData novelTheme(Brightness brightness, {String? fontFamily}) {
 /// The package's controls share the app's milk/stone palette and optics.
 abstract final class AppControls {
   static Color _accent(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     if (MediaQuery.highContrastOf(context)) return const Color(0xFF747474);
-    return Color.lerp(
-      scheme.onSurface,
-      scheme.surface,
-      scheme.brightness == Brightness.dark ? .46 : .48,
-    )!;
+    // Luminous warm amber control fills calibrated for glass switches & sliders.
+    // Dark fill #9C6635 achieves ~3.85:1 against the #E7E5DF milk thumb AND
+    // ~3.8:1 against the #212120 dark surface (passing WCAG SC 1.4.11 3.0:1).
+    final warmFill = scheme.brightness == Brightness.dark
+        ? const Color(0xFF9C6635)
+        : const Color(0xFFB57845);
+    if (theme.extension<GlassPalette>() != null &&
+        scheme.brightness != Brightness.dark) {
+      return Color.lerp(
+        scheme.onSurface,
+        warmFill,
+        .56,
+      )!;
+    }
+    return warmFill;
   }
 
   static Color _track(BuildContext context) {
@@ -168,37 +301,35 @@ abstract final class AppControls {
     )!;
   }
 
-  static easy.LiquidGlassStyle _material(
+  static lgw.GlassQuality _quality(BuildContext context) {
+    final highContrast = MediaQuery.highContrastOf(context);
+    if (!PerformanceScope.of(context).glass || highContrast) {
+      return lgw.GlassQuality.minimal;
+    }
+    return GlassMotionQualityScope.isTransitioning(context)
+        ? lgw.GlassQuality.standard
+        : lgw.GlassQuality.premium;
+  }
+
+  static Color _thumb(BuildContext context) =>
+      Theme.of(context).extension<GlassPalette>()?.thumb ??
+      (Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFFE7E5DF)
+          : ArchiveDesign.milk);
+
+  static lgw.LiquidGlassSettings _settings(
     BuildContext context, {
     bool plate = false,
   }) {
     final appearance = GlassAppearance.of(context);
     final highContrast = MediaQuery.highContrastOf(context);
-    return easy.LiquidGlassStyle(
-      shape: const easy.LiquidGlassShape.continuousRoundedRectangle(
-        cornerRadius: 100,
-      ),
-      specular: const easy.LiquidGlassLight.specular(
-        intensity: 0,
-        thickness: 0,
-      ),
-      glow: const easy.LiquidGlassLight.glow(intensity: 0, thickness: 0),
-      refractionIndex: 1.03,
-      refractionWidth: plate ? 16 : 8,
-      dispersion: 0,
-      blur: 0,
-      color: GlassAppearance.tintOf(context, opacity: appearance.opacity)
-          .withValues(
-            alpha: highContrast
-                ? 1
-                : plate
-                ? appearance.opacity
-                : .10,
-          ),
-      shadow: plate
-          ? null
-          : const easy.LiquidGlassShadow(blur: 6, opacity: .12, inset: 3),
-      liteGlass: !PerformanceScope.of(context).glass || highContrast,
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return EasyGlassOptics.resolveControlSettings(
+      isDark: dark,
+      opacity: appearance.opacity,
+      blur: appearance.blur,
+      highContrast: highContrast,
+      plate: plate,
     );
   }
 
@@ -214,10 +345,9 @@ abstract final class AppControls {
       onChanged: onChanged,
       activeColor: _accent(context),
       inactiveColor: _track(context),
-      thumbColor:
-          Theme.of(context).extension<GlassPalette>()?.thumb ??
-          ArchiveDesign.milk,
-      style: _material(context),
+      thumbColor: _thumb(context),
+      settings: _settings(context),
+      quality: _quality(context),
       reduceMotion: MediaQuery.disableAnimationsOf(context),
     );
   }
@@ -244,10 +374,9 @@ abstract final class AppControls {
       onChangeEnd: onChangeEnd,
       activeColor: _accent(context),
       inactiveColor: _track(context),
-      thumbColor:
-          Theme.of(context).extension<GlassPalette>()?.thumb ??
-          ArchiveDesign.milk,
-      style: _material(context),
+      thumbColor: _thumb(context),
+      settings: _settings(context),
+      quality: _quality(context),
       reduceMotion: MediaQuery.disableAnimationsOf(context),
     );
   }
@@ -261,6 +390,23 @@ abstract final class AppControls {
     Set<T> disabledChildren = const {},
   }) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final appearance = GlassAppearance.of(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    final trackBg = highContrast
+        ? scheme.surface
+        : dark
+        ? const Color(0xFF1B1B1A).withValues(alpha: .76)
+        : Color.lerp(
+            GlassAppearance.tintOf(context, opacity: appearance.opacity),
+            scheme.onSurface,
+            .05,
+          )!.withValues(alpha: .80);
+    final pillBg = highContrast
+        ? scheme.surfaceContainerHighest
+        : dark
+        ? const Color(0xFF343432).withValues(alpha: .88)
+        : ArchiveDesign.milk.withValues(alpha: .94);
     return DefaultTextStyle.merge(
       style: TextStyle(
         color: scheme.onSurface,
@@ -275,16 +421,12 @@ abstract final class AppControls {
         disabledChildren: disabledChildren,
         onValueChanged: onValueChanged,
         foregroundColor: scheme.onSurface,
-        style: _material(context, plate: true),
-        pillStyle: easy.LiquidGlassSegmentedPillStyle(
-          animated: !MediaQuery.disableAnimationsOf(context),
-          glass: PerformanceScope.of(context).glass,
-          duration: NovelMotion.enter,
-          glassStyle: _material(context),
-          restStyle: easy.LiquidGlassStyle(
-            color: scheme.onSurface.withValues(alpha: .065),
-          ),
-        ),
+        backgroundColor: trackBg,
+        indicatorColor: pillBg,
+        settings: _settings(context, plate: true),
+        indicatorSettings: _settings(context),
+        quality: _quality(context),
+        reduceMotion: MediaQuery.disableAnimationsOf(context),
       ),
     );
   }
@@ -297,11 +439,15 @@ class Atmosphere extends StatelessWidget {
     this.headerBackground,
     this.shareGlass = false,
     this.archiveBackdrop = true,
+    this.shareScrollEdges = true,
+    this.gradientBackdrop = true,
   });
   final Widget child;
   final Widget? headerBackground;
   final bool shareGlass;
   final bool archiveBackdrop;
+  final bool shareScrollEdges;
+  final bool gradientBackdrop;
 
   @override
   Widget build(BuildContext context) {
@@ -328,6 +474,18 @@ class Atmosphere extends StatelessWidget {
             ],
           )
         : content;
+    final grouped = shareGlass
+        ? NativeGlassGroup(child: background)
+        : background;
+    final layered = shareScrollEdges
+        ? NativeScrollEdgeGroup(child: grouped)
+        : grouped;
+    if (!gradientBackdrop) {
+      return ColoredBox(
+        color: dark ? ArchiveDesign.darkBackground : ArchiveDesign.background,
+        child: layered,
+      );
+    }
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -338,9 +496,7 @@ class Atmosphere extends StatelessWidget {
               : [ArchiveDesign.surface, ArchiveDesign.background],
         ),
       ),
-      child: NativeScrollEdgeGroup(
-        child: shareGlass ? NativeGlassGroup(child: background) : background,
-      ),
+      child: layered,
     );
   }
 }
@@ -447,9 +603,23 @@ class FrostedHeader extends StatelessWidget {
               ),
             ),
           if (highContrast)
-            Positioned.fill(
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: statusHeight + toolbarHeight,
               child: IgnorePointer(
-                child: ColoredBox(color: Theme.of(context).colorScheme.surface),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surface,
+                    border: Border(
+                      bottom: BorderSide(
+                        color: Theme.of(context).dividerColor,
+                        width: 1,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           Positioned(
@@ -482,16 +652,14 @@ class GlassHeaderLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) => !showHeader
       ? body
-      : Stack(
-          children: [
-            Positioned.fill(child: body),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: FrostedHeader(child: header),
-            ),
-          ],
+      : EasyGlassHoistedLayer(
+          backdrop: Positioned.fill(child: body),
+          overlay: Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: FrostedHeader(child: header),
+          ),
         );
 }
 
@@ -648,75 +816,114 @@ class _LiquidGlassState extends State<LiquidGlass> {
     final tint =
         widget.tintColor ??
         GlassAppearance.tintOf(context, opacity: tintOpacity);
-    return AnimatedScale(
-      scale: _pressed && !media.disableAnimations ? .97 : 1,
-      duration: media.disableAnimations || _cancelledPress
-          ? Duration.zero
-          : _pressed
-          ? NovelMotion.contact
-          : NovelMotion.enter,
-      curve: NovelMotion.settle,
-      child: NativeBackdrop(
-        bypass: widget.transparent,
-        effect: NativeEffect.glass,
-        radius: widget.radius,
-        preserveOptics: widget.preserveOptics,
-        morph: widget.morph,
-        thickness: opaque || widget.transparent ? 0 : widget.thickness,
-        // Small controls transmit the already-frosted live background without
-        // two additional optical-blur passes. Overlays opt into their own
-        // stronger softening; the page's scroll-edge blur remains independent.
-        blur: opaque || widget.transparent ? 0 : widget.blur ?? 0,
-        refractiveIndex: widget.transparent ? 1 : GlassOptics.refractiveIndex,
-        activation: opaque ? 0 : widget.activation,
-        touchPosition: widget.touchPosition,
-        // A low, uniform lift across the entire material. No luminous rim,
-        // outline, mask blur or glyph shadow; refraction remains transparent.
-        emission: opaque || widget.transparent
+    final effectiveActivation = opaque
+        ? 0.0
+        : math.max(widget.activation, _pressed ? .65 : 0.0);
+    // In dark mode, resting inline glass buttons skip the external MaskFilter
+    // cast shadow (visually absorbed by the obsidian canvas, saving an extra
+    // evenOdd clip + blur pass per button). Elevated sheets/menus/docks retain
+    // their cached cast shadow.
+    final skipDarkInlineShadow =
+        dark && !widget.elevated && widget.shadowStrength <= 1.0;
+    final shadowAlpha =
+        opaque ||
+            widget.transparent ||
+            widget.shadowStrength <= 0 ||
+            skipDarkInlineShadow
+        ? 0.0
+        : ((widget.elevated ? (dark ? .24 : .085) : (dark ? .14 : .042)) *
+              widget.shadowStrength)
+            .clamp(0.0, .32);
+    final backdrop = NativeBackdrop(
+      bypass: widget.transparent,
+      effect: NativeEffect.glass,
+      radius: widget.radius,
+      preserveOptics: widget.preserveOptics,
+      morph: widget.morph,
+      thickness: opaque || widget.transparent ? 0 : widget.thickness,
+      // Small controls transmit the already-frosted live background without
+      // two additional optical-blur passes. Overlays opt into their own
+      // stronger softening; the page's scroll-edge blur remains independent.
+      blur: opaque || widget.transparent ? 0 : widget.blur ?? 0,
+      refractiveIndex: widget.transparent ? 1 : GlassOptics.refractiveIndex,
+      activation: effectiveActivation,
+      touchPosition: widget.touchPosition,
+      emission: opaque || widget.transparent
+          ? 0
+          : (dark ? .024 : .010) *
+                (1 + .16 * math.max(widget.activation, _pressed ? 1 : 0)),
+      tint: (opaque ? surface : tint).withValues(
+        alpha: widget.transparent
             ? 0
-            : (dark ? .024 : .010) *
-                  (1 + .12 * math.max(widget.activation, _pressed ? 1 : 0)),
-        tint: (opaque ? surface : tint).withValues(
-          alpha: widget.transparent
-              ? 0
-              : opaque
-              ? 1
-              : tintOpacity,
-        ),
-        child: Stack(
-          fit: StackFit.passthrough,
-          children: [
-            if (opaque) Positioned.fill(child: ColoredBox(color: surface)),
-            Material(
-              color: Colors.transparent,
-              child: Semantics(
-                button: widget.onTap != null,
-                label: widget.semanticLabel,
-                child: InkWell(
-                  onTap: widget.onTap,
-                  onTapCancel: widget.onTap == null
-                      ? null
-                      : () => _cancelledPress = true,
-                  onHighlightChanged: widget.onTap == null
-                      ? null
-                      : (pressed) => setState(() {
-                          _pressed = pressed;
-                          if (pressed) _cancelledPress = false;
-                        }),
-                  splashFactory: NoSplash.splashFactory,
-                  splashColor: Colors.transparent,
-                  highlightColor: Colors.transparent,
-                  hoverColor: Colors.transparent,
-                  child: Padding(
-                    padding: widget.padding,
-                    child: GlassForeground(child: widget.child),
+            : opaque
+            ? 1
+            : tintOpacity,
+      ),
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          if (opaque)
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: surface,
+                  borderRadius: BorderRadius.circular(widget.radius),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outline,
+                    width: 1.2,
                   ),
                 ),
               ),
             ),
-          ],
-        ),
+          Material(
+            color: Colors.transparent,
+            child: Semantics(
+              button: widget.onTap != null,
+              label: widget.semanticLabel,
+              child: InkWell(
+                onTap: widget.onTap,
+                onTapCancel: widget.onTap == null
+                    ? null
+                    : () => _cancelledPress = true,
+                onHighlightChanged: widget.onTap == null
+                    ? null
+                    : (pressed) => setState(() {
+                        _pressed = pressed;
+                        if (pressed) _cancelledPress = false;
+                      }),
+                splashFactory: NoSplash.splashFactory,
+                splashColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                hoverColor: Colors.transparent,
+                child: Padding(
+                  padding: widget.padding,
+                  child: GlassForeground(child: widget.child),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
+    );
+    return AnimatedScale(
+      scale: _pressed && !media.disableAnimations ? .965 : 1,
+      duration: media.disableAnimations || _cancelledPress
+          ? Duration.zero
+          : _pressed
+          ? NovelMotion.contact
+          : NovelMotion.micro,
+      curve: _pressed ? NovelMotion.ease : NovelMotion.settle,
+      child: shadowAlpha > 0
+          // Painted AFTER the glass, strictly outside its even-odd silhouette,
+          // so the lens never refracts its own cast shadow into a dark rim.
+          ? CustomPaint(
+              foregroundPainter: GlassShadowPainter(
+                radius: widget.radius,
+                alpha: shadowAlpha,
+              ),
+              child: backdrop,
+            )
+          : backdrop,
     );
   }
 }
@@ -747,6 +954,63 @@ class DockSelectionLens extends StatelessWidget {
   );
 }
 
+/// Semantic visual weight for liquid-glass buttons without breaking optical
+/// consistency or introducing opaque flat blocks.
+enum GlassButtonTone { neutral, primary, destructive }
+
+Color? _glassButtonTint(
+  BuildContext context, {
+  required GlassButtonTone tone,
+  bool selected = false,
+}) {
+  final theme = Theme.of(context);
+  final dark = theme.brightness == Brightness.dark;
+  final base = GlassAppearance.tintOf(
+    context,
+    opacity: GlassAppearance.of(context).opacity,
+  );
+  if (tone == GlassButtonTone.primary) {
+    return Color.lerp(
+      base,
+      ArchiveDesign.accentColor(theme.brightness),
+      dark ? .30 : .20,
+    );
+  }
+  if (tone == GlassButtonTone.destructive) {
+    return Color.lerp(base, theme.colorScheme.error, dark ? .18 : .09);
+  }
+  if (selected) {
+    return Color.lerp(
+      base,
+      ArchiveDesign.accentColor(theme.brightness),
+      dark ? .22 : .14,
+    );
+  }
+  return null;
+}
+
+Color _glassButtonForeground(
+  BuildContext context, {
+  required GlassButtonTone tone,
+  required bool enabled,
+  bool selected = false,
+}) {
+  final theme = Theme.of(context);
+  final dark = theme.brightness == Brightness.dark;
+  final alpha = enabled ? 1.0 : .45;
+  return switch (tone) {
+    GlassButtonTone.primary =>
+      (dark ? const Color(0xFFFFF4E6) : const Color(0xFF62340F))
+          .withValues(alpha: alpha),
+    GlassButtonTone.destructive =>
+      theme.colorScheme.error.withValues(alpha: alpha),
+    GlassButtonTone.neutral =>
+      selected
+          ? ArchiveDesign.accentColor(theme.brightness).withValues(alpha: alpha)
+          : theme.colorScheme.onSurface.withValues(alpha: alpha),
+  };
+}
+
 class GlassIconButton extends StatelessWidget {
   const GlassIconButton({
     super.key,
@@ -754,42 +1018,79 @@ class GlassIconButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.color,
+    this.tone = GlassButtonTone.neutral,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
   final Color? color;
+  final GlassButtonTone tone;
 
   @override
-  Widget build(BuildContext context) => LibraryReflowPart(
-    child: Semantics(
-      button: true,
-      enabled: onPressed != null,
-      child: Tooltip(
-        message: appText(context, label),
-        triggerMode: TooltipTriggerMode.manual,
-        excludeFromSemantics: true,
-        child: LiquidGlass(
-          radius: 24,
-          elevated: false,
-          semanticLabel: appText(context, label),
-          onTap: onPressed,
-          child: SizedBox(
-            width: 46,
-            height: 46,
-            child: Icon(
-              icon,
-              size: 21,
-              color:
-                  color ??
-                  (onPressed == null ? Theme.of(context).disabledColor : null),
+  Widget build(BuildContext context) {
+    final tint = _glassButtonTint(context, tone: tone);
+    final resolvedColor =
+        color ??
+        (tone == GlassButtonTone.neutral
+            ? (onPressed == null ? Theme.of(context).disabledColor : null)
+            : _glassButtonForeground(
+                context,
+                tone: tone,
+                enabled: onPressed != null,
+              ));
+    return LibraryReflowPart(
+      child: Semantics(
+        button: true,
+        enabled: onPressed != null,
+        child: Tooltip(
+          message: appText(context, label),
+          triggerMode: TooltipTriggerMode.manual,
+          excludeFromSemantics: true,
+          child: LiquidGlass(
+            radius: 24,
+            elevated: false,
+            tintColor: tint,
+            semanticLabel: appText(context, label),
+            onTap: onPressed == null
+                ? null
+                : () {
+                    if (tone == GlassButtonTone.destructive) {
+                      unawaited(HapticFeedback.mediumImpact());
+                    } else {
+                      unawaited(HapticFeedback.selectionClick());
+                    }
+                    onPressed!();
+                  },
+            child: SizedBox(
+              width: 46,
+              height: 46,
+              child: AnimatedSwitcher(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : NovelMotion.micro,
+                switchInCurve: Curves.easeOutBack,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: .76, end: 1).animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: Icon(
+                  icon,
+                  key: ValueKey(icon.codePoint),
+                  size: 21,
+                  color: resolvedColor,
+                ),
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class GlassPillButton extends StatelessWidget {
@@ -799,18 +1100,22 @@ class GlassPillButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.loading = false,
+    this.tone = GlassButtonTone.neutral,
   });
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
   final bool loading;
+  final GlassButtonTone tone;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final action = loading ? null : onPressed;
-    final color = scheme.onSurface.withValues(alpha: action == null ? .45 : 1);
+    final color = _glassButtonForeground(
+      context,
+      tone: tone,
+      enabled: action != null,
+    );
     return Semantics(
       button: true,
       enabled: action != null,
@@ -818,49 +1123,65 @@ class GlassPillButton extends StatelessWidget {
         radius: 27,
         thickness: 16,
         elevated: false,
-        onTap: action,
-        semanticLabel: label,
-        child: SizedBox(
-          width: 196,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 54),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: loading
-                  ? const SizedBox(
-                      width: 128,
-                      height: 18,
-                      child: ExcludeSemantics(
-                        child: LoadingSkeleton(
-                          layout: SkeletonLayout.button,
-                          label: '正在加载阅读进度',
-                        ),
-                      ),
-                    )
-                  : ArchivePart(
-                      start: .58,
-                      end: 1,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(icon, size: 18, color: color),
-                          const SizedBox(width: 9),
-                          Flexible(
-                            child: AppText(
-                              label,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: color,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
+        tintColor: _glassButtonTint(context, tone: tone),
+        onTap: action == null
+            ? null
+            : () {
+                if (tone == GlassButtonTone.destructive) {
+                  unawaited(HapticFeedback.mediumImpact());
+                } else {
+                  unawaited(HapticFeedback.selectionClick());
+                }
+                action();
+              },
+        semanticLabel: loading ? '$label，正在加载' : null,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minWidth: 196,
+            maxWidth: 280,
+            minHeight: 54,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: loading
+                ? const SizedBox(
+                    width: 128,
+                    height: 18,
+                    child: ExcludeSemantics(
+                      child: LoadingSkeleton(
+                        layout: SkeletonLayout.button,
+                        label: '正在加载阅读进度',
                       ),
                     ),
-            ),
+                  )
+                : ArchivePart(
+                    start: .58,
+                    end: 1,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        ExcludeSemantics(
+                          child: Icon(icon, size: 18, color: color),
+                        ),
+                        const SizedBox(width: 9),
+                        Flexible(
+                          child: AppText(
+                            label,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: color,
+                              fontSize: 14,
+                              fontWeight: tone == GlassButtonTone.primary
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
           ),
         ),
       ),
@@ -877,11 +1198,13 @@ class GlassTextButton extends StatelessWidget {
     required this.onPressed,
     this.compact = false,
     this.selected,
+    this.tone = GlassButtonTone.neutral,
   });
   final Widget child;
   final VoidCallback? onPressed;
   final bool compact;
   final bool? selected;
+  final GlassButtonTone tone;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -895,17 +1218,21 @@ class GlassTextButton extends StatelessWidget {
       child: LiquidGlass(
         radius: 22,
         elevated: false,
-        tintColor: selected == true
-            ? Color.lerp(
-                GlassAppearance.tintOf(
-                  context,
-                  opacity: GlassAppearance.of(context).opacity,
-                ),
-                Theme.of(context).colorScheme.onSurface,
-                .10,
-              )
-            : null,
-        onTap: onPressed,
+        tintColor: _glassButtonTint(
+          context,
+          tone: tone,
+          selected: selected == true,
+        ),
+        onTap: onPressed == null
+            ? null
+            : () {
+                if (tone == GlassButtonTone.destructive) {
+                  unawaited(HapticFeedback.mediumImpact());
+                } else {
+                  unawaited(HapticFeedback.selectionClick());
+                }
+                onPressed!();
+              },
         child: ConstrainedBox(
           constraints: BoxConstraints(
             minWidth: compact ? 48 : 64,
@@ -923,9 +1250,16 @@ class GlassTextButton extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 14,
                   height: 1.4,
-                  fontWeight: FontWeight.w500,
-                  color: Theme.of(context).colorScheme.onSurface.withValues(
-                    alpha: onPressed == null ? .45 : 1,
+                  fontWeight: tone == GlassButtonTone.primary
+                      ? FontWeight.w700
+                      : selected == true || tone == GlassButtonTone.destructive
+                      ? FontWeight.w600
+                      : FontWeight.w500,
+                  color: _glassButtonForeground(
+                    context,
+                    tone: tone,
+                    enabled: onPressed != null,
+                    selected: selected == true,
                   ),
                 ),
                 child: child,
@@ -978,42 +1312,86 @@ class ContentPanel extends StatefulWidget {
 
 class _ContentPanelState extends State<ContentPanel> {
   bool _pressed = false;
+  bool _cancelledPress = false;
 
   @override
   Widget build(BuildContext context) {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    return AnimatedScale(
-      scale: _pressed && !reduceMotion ? .975 : 1,
-      duration: reduceMotion
-          ? Duration.zero
-          : _pressed
-          ? NovelMotion.contact
-          : NovelMotion.enter,
-      curve: NovelMotion.settle,
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final radius = BorderRadius.circular(widget.radius);
+    final interactive = widget.onTap != null;
+    final pressed = interactive && _pressed;
+    final inner = ArchiveRegistration(
+      radius: widget.radius,
+      child: Padding(padding: widget.padding, child: widget.child),
+    );
+    final panel = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: dark
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: pressed ? .18 : .26),
+                  blurRadius: pressed ? 8 : 14,
+                  offset: Offset(0, pressed ? 2 : 5),
+                ),
+              ]
+            : [
+                BoxShadow(
+                  color: const Color(0xFF181818).withValues(
+                    alpha: pressed ? .025 : .042,
+                  ),
+                  blurRadius: pressed ? 8 : 16,
+                  offset: Offset(0, pressed ? 2 : 6),
+                ),
+                BoxShadow(
+                  color: const Color(0xFF181818).withValues(alpha: .022),
+                  blurRadius: 3,
+                  offset: const Offset(0, 1),
+                ),
+              ],
+      ),
       child: Material(
-        color: widget.backgroundColor ?? Theme.of(context).colorScheme.surface,
+        color: widget.backgroundColor ?? theme.colorScheme.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(widget.radius),
-          side: BorderSide(color: Theme.of(context).dividerColor, width: .7),
+          borderRadius: radius,
+          side: BorderSide(
+            color: dark
+                ? Colors.white.withValues(alpha: .068)
+                : theme.dividerColor.withValues(alpha: .82),
+            width: .75,
+          ),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: widget.onTap == null
-              ? null
-              : () {
+        child: interactive
+            ? InkWell(
+                onTap: () {
                   HapticFeedback.selectionClick();
                   widget.onTap!();
                 },
-          onHighlightChanged: widget.onTap == null
-              ? null
-              : (pressed) => setState(() => _pressed = pressed),
-          splashFactory: NoSplash.splashFactory,
-          highlightColor: Colors.transparent,
-          child: ArchiveRegistration(
-            child: Padding(padding: widget.padding, child: widget.child),
-          ),
-        ),
+                onTapCancel: () => _cancelledPress = true,
+                onHighlightChanged: (value) => setState(() {
+                  _pressed = value;
+                  if (value) _cancelledPress = false;
+                }),
+                splashFactory: NoSplash.splashFactory,
+                highlightColor: Colors.transparent,
+                child: inner,
+              )
+            : inner,
       ),
+    );
+    if (!interactive) return panel;
+    return AnimatedScale(
+      scale: pressed && !reduceMotion ? .975 : 1,
+      duration: reduceMotion || _cancelledPress
+          ? Duration.zero
+          : pressed
+          ? NovelMotion.contact
+          : NovelMotion.micro,
+      curve: pressed ? NovelMotion.ease : NovelMotion.settle,
+      child: panel,
     );
   }
 }
@@ -1043,8 +1421,8 @@ class _JellyTapSurfaceState extends State<JellyTapSurface> {
           ? Duration.zero
           : _pressed
           ? NovelMotion.contact
-          : NovelMotion.enter,
-      curve: NovelMotion.settle,
+          : NovelMotion.micro,
+      curve: _pressed ? NovelMotion.ease : NovelMotion.settle,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -1074,6 +1452,118 @@ class _JellyTapSurfaceState extends State<JellyTapSurface> {
 
 /// Scope distinguishes discovery, shelf and search copies of the same book.
 /// Only the tapped copy shares its identity with the destination cover.
+/// Scoped Hero tag that avoids collisions across tabs and nested routes while
+/// enabling shared-element flights on push, pop, swipe-back, and predictive back.
+class SharedHeroTag {
+  const SharedHeroTag(this.scope, this.kind, [this.id]);
+  final Object scope;
+  final String kind;
+  final Object? id;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SharedHeroTag &&
+      scope == other.scope &&
+      kind == other.kind &&
+      id == other.id;
+
+  @override
+  int get hashCode => Object.hash(scope, kind, id);
+}
+
+/// Shared-element Hero calibrated for Wenku8's motion grammar.
+///
+/// - Automatically omits [Hero] when [tag] is null or animations are disabled
+///   (keeping reduce-motion accessibility and zero-Hero invariants intact).
+/// - Uses curved [MaterialRectArcTween] flight and [transitionOnUserGestures]
+///   so both edge swipe-back and Android predictive back fly elements home.
+class SharedElementHero extends StatelessWidget {
+  const SharedElementHero({
+    super.key,
+    required this.tag,
+    required this.child,
+    this.borderRadius,
+    this.fitDuringFlight = false,
+  });
+
+  final Object? tag;
+  final Widget child;
+  final BorderRadius? borderRadius;
+  final bool fitDuringFlight;
+
+  /// Compact warm-tinted archive icon emblem shared between entry cards and
+  /// destination headers.
+  static Widget iconBadge(
+    BuildContext context, {
+    required IconData icon,
+    required Object? tag,
+    double size = 22,
+    double iconSize = 13,
+    double radius = 6,
+  }) {
+    final brightness = Theme.of(context).brightness;
+    final badge = DecoratedBox(
+      decoration: BoxDecoration(
+        color: ArchiveDesign.accentSoft(brightness),
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Icon(
+          icon,
+          size: iconSize,
+          color: ArchiveDesign.accentColor(brightness),
+        ),
+      ),
+    );
+    return SharedElementHero(
+      tag: tag,
+      fitDuringFlight: true,
+      borderRadius: BorderRadius.circular(radius),
+      child: badge,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final heroTag = tag;
+    if (heroTag == null || MediaQuery.disableAnimationsOf(context)) {
+      return child;
+    }
+    return Hero(
+      tag: heroTag,
+      transitionOnUserGestures: true,
+      createRectTween: (begin, end) =>
+          MaterialRectArcTween(begin: begin, end: end),
+      flightShuttleBuilder:
+          (
+            flightContext,
+            animation,
+            flightDirection,
+            fromHeroContext,
+            toHeroContext,
+          ) {
+            final target = flightDirection == HeroFlightDirection.push
+                ? toHeroContext.widget as Hero
+                : fromHeroContext.widget as Hero;
+            Widget shuttle = Material(
+              type: MaterialType.transparency,
+              child: target.child,
+            );
+            if (fitDuringFlight) {
+              shuttle = FittedBox(fit: BoxFit.contain, child: shuttle);
+            }
+            if (borderRadius != null) {
+              shuttle = ClipRRect(borderRadius: borderRadius!, child: shuttle);
+            }
+            return shuttle;
+          },
+      child: child,
+    );
+  }
+}
+
 class CoverHeroTag {
   const CoverHeroTag(this.source, this.bookId);
   final Object source;
@@ -1257,7 +1747,7 @@ class NovelCover extends StatelessWidget {
   }
 }
 
-/// Extends grayscale cover luminance behind floating controls.
+/// Extends subtle, low-saturation cover ambience behind floating controls.
 class CoverGlow extends StatelessWidget {
   const CoverGlow(this.novel, {super.key});
 
@@ -1265,17 +1755,19 @@ class CoverGlow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (novel.coverUrl == null ||
-        novel.coverUrl!.startsWith('wenku-local:') ||
-        !PerformanceScope.of(context).blur) {
+    if (novel.coverUrl == null || !PerformanceScope.of(context).blur) {
       return const SizedBox.shrink();
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final background = dark ? ArchiveDesign.darkBackground : Colors.white;
-    return FutureBuilder(
-      future: LegacyCover.bytes(novel.id),
+    final background = dark ? ArchiveDesign.darkBackground : ArchiveDesign.background;
+    final local = novel.coverUrl!.startsWith('wenku-local:');
+    return FutureBuilder<Uint8List?>(
+      future: local
+          ? LocalBookMedia.loadCover(novel.coverUrl!)
+          : LegacyCover.bytes(novel.id),
       builder: (context, snapshot) {
-        if (!snapshot.hasData) return const SizedBox.shrink();
+        final bytes = snapshot.data;
+        if (bytes == null || bytes.isEmpty) return const SizedBox.shrink();
         return ShaderMask(
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) {
@@ -1293,8 +1785,8 @@ class CoverGlow extends StatelessWidget {
               ],
               stops: [
                 0,
-                ((top + 36) / rect.height).clamp(0.0, 1.0),
-                ((top + 170) / rect.height).clamp(0.0, 1.0),
+                ((top + 48) / rect.height).clamp(0.0, 1.0),
+                ((top + 210) / rect.height).clamp(0.0, 1.0),
                 1,
               ],
             ).createShader(rect);
@@ -1305,34 +1797,20 @@ class CoverGlow extends StatelessWidget {
               children: [
                 ImageFiltered(
                   imageFilter: ImageFilter.blur(
-                    sigmaX: 30,
-                    sigmaY: 30,
+                    sigmaX: 34,
+                    sigmaY: 34,
                     tileMode: TileMode.clamp,
                   ),
+                  // Preserve 44% editorial color saturation rather than harsh
+                  // monochrome grayscale, letting cover hues softly bloom.
                   child: ColorFiltered(
                     colorFilter: const ColorFilter.matrix([
-                      .2126,
-                      .7152,
-                      .0722,
-                      0,
-                      0,
-                      .2126,
-                      .7152,
-                      .0722,
-                      0,
-                      0,
-                      .2126,
-                      .7152,
-                      .0722,
-                      0,
-                      0,
-                      0,
-                      0,
-                      0,
-                      1,
-                      0,
+                      .5591, .4005, .0404, 0, 0,
+                      .1191, .8405, .0404, 0, 0,
+                      .1191, .4005, .4804, 0, 0,
+                      0, 0, 0, 1, 0,
                     ]),
-                    child: Image.memory(snapshot.data!, fit: BoxFit.cover),
+                    child: Image.memory(bytes, fit: BoxFit.cover),
                   ),
                 ),
                 DecoratedBox(
@@ -1341,8 +1819,8 @@ class CoverGlow extends StatelessWidget {
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        background.withValues(alpha: dark ? .45 : .53),
-                        background.withValues(alpha: .84),
+                        background.withValues(alpha: dark ? .52 : .56),
+                        background.withValues(alpha: dark ? .84 : .86),
                         background,
                       ],
                       stops: const [0, .58, 1],
@@ -1368,12 +1846,16 @@ class ContentNotice extends StatelessWidget {
     this.message,
     this.onRetry,
     this.actionLabel = '重试',
+    this.secondaryActionLabel,
+    this.onSecondaryAction,
   });
   final IconData icon;
   final String title;
   final String? message;
   final VoidCallback? onRetry;
   final String actionLabel;
+  final String? secondaryActionLabel;
+  final VoidCallback? onSecondaryAction;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -1382,16 +1864,21 @@ class ContentNotice extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            icon,
-            size: 34,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ExcludeSemantics(
+            child: Icon(
+              icon,
+              size: 34,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: 16),
-          AppText(
-            title,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          Semantics(
+            header: true,
+            child: AppText(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            ),
           ),
           if (message != null) ...[
             const SizedBox(height: 8),
@@ -1405,9 +1892,27 @@ class ContentNotice extends StatelessWidget {
               ),
             ),
           ],
-          if (onRetry != null) ...[
+          if (onRetry != null ||
+              (onSecondaryAction != null && secondaryActionLabel != null)) ...[
             const SizedBox(height: 16),
-            GlassTextButton(onPressed: onRetry, child: AppText(actionLabel)),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                if (onRetry != null)
+                  GlassTextButton(
+                    tone: GlassButtonTone.primary,
+                    onPressed: onRetry,
+                    child: AppText(actionLabel),
+                  ),
+                if (onSecondaryAction != null && secondaryActionLabel != null)
+                  GlassTextButton(
+                    onPressed: onSecondaryAction,
+                    child: AppText(secondaryActionLabel!),
+                  ),
+              ],
+            ),
           ],
         ],
       ),
@@ -1419,28 +1924,426 @@ PageRoute<T> softRoute<T>(
   Widget page, {
   bool reduceMotion = false,
   bool paperFlight = false,
+  Rect? originRect,
 }) => _NovelPageRoute<T>(
   page: page,
   reduceMotion: reduceMotion,
   paperFlight: paperFlight,
+  originRect: originRect,
 );
+
+/// Tracks active bottom-sheet presentation depth so the underlying page can
+/// subtly recede in scale when a modal sheet rises (paused during live reader
+/// previews and untouched by anchored dropdown menus).
+abstract final class GlassSheetDepth {
+  static final depth = ValueNotifier<double>(0);
+  static final _sources = <ValueListenable<double>>[];
+
+  static void attach(ValueListenable<double> source) {
+    if (_sources.contains(source)) return;
+    _sources.add(source);
+    source.addListener(_recompute);
+    _recompute();
+  }
+
+  static void detach(ValueListenable<double> source) {
+    if (!_sources.remove(source)) return;
+    source.removeListener(_recompute);
+    _recompute();
+  }
+
+  static void _recompute() {
+    var peak = 0.0;
+    for (final source in _sources) {
+      final value = source.value.clamp(0.0, 1.0);
+      if (value > peak) peak = value;
+    }
+    if ((depth.value - peak).abs() > .0005 || (peak == 0 && depth.value != 0)) {
+      depth.value = peak;
+    }
+  }
+}
+
+/// Applies subtle composited scale depth behind active modal sheets.
+/// Uses a RenderProxyBox so the child widget tree never changes shape
+/// (preserving child State) and incurs zero compositing cost at rest.
+class GlassSheetDepthHost extends SingleChildRenderObjectWidget {
+  const GlassSheetDepthHost({super.key, required super.child});
+
+  bool _enabled(BuildContext context) =>
+      !MediaQuery.disableAnimationsOf(context) &&
+      PerformanceScope.of(context).motion;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderGlassSheetDepth(
+        depth: GlassSheetDepth.depth,
+        enabled: _enabled(context),
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant RenderObject renderObject,
+  ) {
+    (renderObject as _RenderGlassSheetDepth)
+      ..depth = GlassSheetDepth.depth
+      ..enabled = _enabled(context);
+  }
+}
+
+class _RenderGlassSheetDepth extends RenderProxyBox {
+  _RenderGlassSheetDepth({
+    required ValueListenable<double> depth,
+    required bool enabled,
+  }) : _depth = depth,
+       _enabled = enabled;
+
+  ValueListenable<double> _depth;
+  bool _enabled;
+  final LayerHandle<TransformLayer> _transformLayer =
+      LayerHandle<TransformLayer>();
+  final LayerHandle<ClipRRectLayer> _clipLayer = LayerHandle<ClipRRectLayer>();
+
+  set depth(ValueListenable<double> value) {
+    if (identical(_depth, value)) return;
+    if (attached) _depth.removeListener(markNeedsPaint);
+    _depth = value;
+    if (attached) _depth.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
+  set enabled(bool value) {
+    if (_enabled == value) return;
+    _enabled = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _depth.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _depth.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    _transformLayer.layer = null;
+    _clipLayer.layer = null;
+    super.dispose();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null) return;
+    final raw = _enabled ? _depth.value : 0.0;
+    if (raw <= .001) {
+      _transformLayer.layer = null;
+      _clipLayer.layer = null;
+      context.paintChild(child!, offset);
+      return;
+    }
+    final eased = Curves.easeOutCubic.transform(raw.clamp(0.0, 1.0));
+    final scale = 1 - .022 * eased;
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final matrix = Matrix4.identity()
+      ..setEntry(0, 0, scale)
+      ..setEntry(1, 1, scale)
+      ..setEntry(0, 3, cx * (1 - scale))
+      ..setEntry(1, 3, cy * (1 - scale));
+    final bounds = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(
+      bounds,
+      Radius.circular(18 * eased),
+    );
+    _transformLayer.layer = context.pushTransform(
+      needsCompositing,
+      offset,
+      matrix,
+      (ctx, off) {
+        _clipLayer.layer = ctx.pushClipRRect(
+          needsCompositing,
+          off,
+          bounds,
+          rrect,
+          (inner, innerOffset) => inner.paintChild(child!, innerOffset),
+          oldLayer: _clipLayer.layer,
+        );
+      },
+      oldLayer: _transformLayer.layer,
+    );
+  }
+}
+
+enum _PredictiveBackPhase { idle, dragging, canceling, committing }
+
+class _PredictiveBackRouteHost extends StatefulWidget {
+  const _PredictiveBackRouteHost({
+    required this.route,
+    required this.animation,
+    required this.secondaryAnimation,
+    required this.reduceMotion,
+    required this.standardChild,
+    required this.rawChild,
+  });
+
+  final PageRoute<dynamic> route;
+  final Animation<double> animation;
+  final Animation<double> secondaryAnimation;
+  final bool reduceMotion;
+  final Widget standardChild;
+  final Widget rawChild;
+
+  @override
+  State<_PredictiveBackRouteHost> createState() =>
+      _PredictiveBackRouteHostState();
+}
+
+class _PredictiveBackRouteHostState extends State<_PredictiveBackRouteHost>
+    with WidgetsBindingObserver {
+  _PredictiveBackPhase _phase = _PredictiveBackPhase.idle;
+  PredictiveBackEvent? _startEvent;
+  PredictiveBackEvent? _currentEvent;
+  double _commitStartScale = 1.0;
+  Offset _commitStartOffset = Offset.zero;
+  double _commitStartRadius = 0.0;
+  double _commitEdgeDir = 1.0;
+  bool _thresholdHapticFired = false;
+
+  bool get _canPredict =>
+      !widget.reduceMotion &&
+      !MediaQuery.disableAnimationsOf(context) &&
+      widget.route.isCurrent &&
+      widget.route.popGestureEnabled;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.animation.addStatusListener(_onAnimationStatus);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PredictiveBackRouteHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      oldWidget.animation.removeStatusListener(_onAnimationStatus);
+      widget.animation.addStatusListener(_onAnimationStatus);
+    }
+  }
+
+  void _onAnimationStatus(AnimationStatus status) {
+    if (_phase == _PredictiveBackPhase.idle || !mounted) return;
+    if (status == AnimationStatus.completed ||
+        status == AnimationStatus.dismissed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.route.popGestureInProgress) return;
+        if (_phase != _PredictiveBackPhase.idle) {
+          setState(() {
+            _phase = _PredictiveBackPhase.idle;
+            _startEvent = null;
+            _currentEvent = null;
+          });
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.animation.removeStatusListener(_onAnimationStatus);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
+    if (backEvent.isButtonEvent || !mounted || !_canPredict) {
+      return false;
+    }
+    widget.route.handleStartBackGesture(progress: 1.0 - backEvent.progress);
+    _thresholdHapticFired = false;
+    setState(() {
+      _phase = _PredictiveBackPhase.dragging;
+      _startEvent = backEvent;
+      _currentEvent = backEvent;
+    });
+    return true;
+  }
+
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
+    if (_phase != _PredictiveBackPhase.dragging || !mounted) return;
+    if (!_thresholdHapticFired && backEvent.progress >= 0.45) {
+      _thresholdHapticFired = true;
+      unawaited(HapticFeedback.lightImpact());
+    }
+    widget.route.handleUpdateBackGestureProgress(
+      progress: 1.0 - backEvent.progress,
+    );
+    setState(() {
+      _currentEvent = backEvent;
+    });
+  }
+
+  @override
+  void handleCancelBackGesture() {
+    if (_phase == _PredictiveBackPhase.idle || !mounted) return;
+    _thresholdHapticFired = false;
+    widget.route.handleCancelBackGesture();
+    setState(() {
+      _phase = _PredictiveBackPhase.canceling;
+    });
+  }
+
+  @override
+  void handleCommitBackGesture() {
+    if (_phase == _PredictiveBackPhase.idle || !mounted) return;
+    final size = MediaQuery.sizeOf(context);
+    final raw = (1.0 - widget.animation.value).clamp(0.0, 1.0);
+    final eased = Curves.easeOutCubic.transform(raw);
+    _commitEdgeDir = _currentEvent?.swipeEdge == SwipeEdge.right ? -1.0 : 1.0;
+    _commitStartScale = 1.0 - 0.11 * eased;
+    _commitStartOffset = _dragOffset(size, eased, _commitEdgeDir);
+    _commitStartRadius = 30.0 * eased;
+    setState(() {
+      _phase = _PredictiveBackPhase.committing;
+    });
+    widget.route.handleCommitBackGesture();
+  }
+
+  Offset _dragOffset(Size size, double eased, double edgeDir) {
+    final xShift = edgeDir * (size.width * 0.085) * eased;
+    final startY = _startEvent?.touchOffset?.dy ?? 0.0;
+    final currentY = _currentEvent?.touchOffset?.dy ?? startY;
+    final rawDy = currentY - startY;
+    final yMax = size.height * 0.055;
+    final yNorm = (rawDy.abs() / math.max(1.0, size.height)).clamp(0.0, 1.0);
+    // Multiply by eased so cancelling a diagonal swipe settles Y smoothly to 0.
+    final yShift = Curves.easeOut.transform(yNorm) * rawDy.sign * yMax * eased;
+    return Offset(xShift, yShift);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final predictiveActive =
+        _phase != _PredictiveBackPhase.idle &&
+        widget.route.popGestureInProgress;
+    if (!predictiveActive) {
+      if (_phase != _PredictiveBackPhase.idle) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || widget.route.popGestureInProgress) return;
+          if (_phase != _PredictiveBackPhase.idle) {
+            setState(() {
+              _phase = _PredictiveBackPhase.idle;
+              _startEvent = null;
+              _currentEvent = null;
+            });
+          }
+        });
+      }
+      return widget.standardChild;
+    }
+
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final size = MediaQuery.sizeOf(context);
+    final deviceRadii = MediaQuery.displayCornerRadiiOf(context);
+    final targetRadii = deviceRadii ?? BorderRadius.circular(30.0);
+
+    return AnimatedBuilder(
+      animation: widget.animation,
+      child: HeroMode(enabled: false, child: widget.rawChild),
+      builder: (context, content) {
+        final raw = (1.0 - widget.animation.value).clamp(0.0, 1.0);
+        final double scale;
+        final Offset offset;
+        final double radiusFactor;
+        final double shadowAlpha;
+
+        if (_phase == _PredictiveBackPhase.committing) {
+          final commitT = Curves.easeInOutCubic.transform(raw);
+          scale =
+              _commitStartScale +
+              (_commitStartScale * 0.92 - _commitStartScale) * commitT;
+          // Slide completely past the trailing edge with opaque geometry — never
+          // wrap live LiquidGlass/BackdropFilter chrome in an Opacity saveLayer.
+          offset = Offset(
+            _commitStartOffset.dx +
+                _commitEdgeDir * (size.width * 1.08) * commitT,
+            _commitStartOffset.dy * (1.0 - commitT * 0.35),
+          );
+          final startFactor = (_commitStartRadius / 30.0).clamp(0.0, 1.0);
+          radiusFactor = startFactor + (1.0 - startFactor) * commitT;
+          shadowAlpha = (1.0 - commitT) * (dark ? 0.44 : 0.20);
+        } else {
+          final eased = Curves.easeOutCubic.transform(raw);
+          final edgeDir =
+              _currentEvent?.swipeEdge == SwipeEdge.right ? -1.0 : 1.0;
+          scale = 1.0 - 0.11 * eased;
+          offset = _dragOffset(size, eased, edgeDir);
+          radiusFactor = eased;
+          shadowAlpha = eased * (dark ? 0.46 : 0.22);
+        }
+
+        final borderRadius =
+            BorderRadius.lerp(BorderRadius.zero, targetRadii, radiusFactor)!;
+        final Widget card = DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: borderRadius,
+            boxShadow: shadowAlpha > 0.005
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: shadowAlpha),
+                      blurRadius: 34,
+                      spreadRadius: -2,
+                      offset: const Offset(0, 10),
+                    ),
+                  ]
+                : const [],
+          ),
+          child: ClipRRect(borderRadius: borderRadius, child: content),
+        );
+        return Transform.translate(
+          offset: offset,
+          child: Transform.scale(
+            scale: scale,
+            alignment: Alignment.center,
+            child: card,
+          ),
+        );
+      },
+    );
+  }
+}
 
 class _NovelPageRoute<T> extends CupertinoPageRoute<T> {
   _NovelPageRoute({
     required Widget page,
     required this.reduceMotion,
     required this.paperFlight,
-  }) : super(builder: (_) => RepaintBoundary(child: page));
+    this.originRect,
+  }) : super(
+         builder: (_) => RouteGlassAppearance(
+           child: RepaintBoundary(child: GlassSheetDepthHost(child: page)),
+         ),
+       );
 
   final bool reduceMotion;
   final bool paperFlight;
+  final Rect? originRect;
 
   @override
   Duration get transitionDuration => reduceMotion
       ? Duration.zero
       : paperFlight
       ? NovelMotion.coverFlight
-      : NovelMotion.enter;
+      : NovelMotion.routeEnter;
 
   @override
   Duration get reverseTransitionDuration => reduceMotion
@@ -1448,6 +2351,268 @@ class _NovelPageRoute<T> extends CupertinoPageRoute<T> {
       : paperFlight
       ? NovelMotion.coverReturn
       : NovelMotion.exit;
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (reduceMotion || MediaQuery.disableAnimationsOf(context)) {
+      return child;
+    }
+    final Widget standard;
+    if (originRect != null) {
+      // Seamless source-rect expansion (e.g., Detail cover -> Fullscreen cover
+      // gallery) without nesting Hero widgets or wrapping live LiquidGlass
+      // chrome in an Opacity saveLayer, while still supporting Android
+      // Predictive Back via _PredictiveBackRouteHost below.
+      final origin = originRect!;
+      final screen = MediaQuery.sizeOf(context);
+      final screenCenter = Offset(screen.width / 2, screen.height / 2);
+      final originScale = math
+          .min(
+            origin.width / math.max(1.0, screen.width),
+            origin.height / math.max(1.0, screen.height),
+          )
+          .clamp(0.18, 0.85);
+      final delta = origin.center - screenCenter;
+      standard = AnimatedBuilder(
+        animation: animation,
+        child: child,
+        builder: (context, content) {
+          final raw = animation.value.clamp(0.0, 1.0);
+          final eased = Curves.easeOutCubic.transform(raw);
+          final scale = originScale + (1.0 - originScale) * eased;
+          final offset = Offset.lerp(delta, Offset.zero, eased)!;
+          final radius = 14.0 * (1.0 - eased);
+          Widget result = content!;
+          if (radius > 0.2) {
+            result = ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: result,
+            );
+          }
+          return Transform.translate(
+            offset: offset,
+            child: Transform.scale(scale: scale, child: result),
+          );
+        },
+      );
+    } else if (paperFlight) {
+      standard = super.buildTransitions(
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      );
+    } else {
+      // Preserve Cupertino's 1:1 interactive edge swipe-back gesture while
+      // enriching standard route transitions via a single paint-only
+      // RenderProxyBox: zero per-frame widget rebuilds, zero tree-shape
+      // mutations, zero full-screen ClipRRect/BoxShadow saveLayers.
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      final enhanced = _RouteDepthSurface(
+        animation: animation,
+        secondaryAnimation: secondaryAnimation,
+        dark: dark,
+        child: child,
+      );
+      standard = super.buildTransitions(
+        context,
+        animation,
+        secondaryAnimation,
+        enhanced,
+      );
+    }
+    // Hoist RouteGlassMotionScope ABOVE _PredictiveBackRouteHost so toggling
+    // between standardChild and rawChild never disposes/remounts the scope.
+    return RouteGlassMotionScope(
+      animation: animation,
+      secondaryAnimation: secondaryAnimation,
+      useModalRoute: false,
+      child: _PredictiveBackRouteHost(
+        route: this,
+        animation: animation,
+        secondaryAnimation: secondaryAnimation,
+        reduceMotion: reduceMotion,
+        standardChild: standard,
+        rawChild: child,
+      ),
+    );
+  }
+}
+
+/// Paint-only depth parallax, dim veil, and leading-edge gradient shadow for
+/// [_NovelPageRoute]. Avoids per-frame widget rebuilds and full-screen
+/// [ClipRRect]/[BoxShadow] saveLayers over live liquid-glass surfaces.
+class _RouteDepthSurface extends SingleChildRenderObjectWidget {
+  const _RouteDepthSurface({
+    required this.animation,
+    required this.secondaryAnimation,
+    required this.dark,
+    required super.child,
+  });
+
+  final Animation<double> animation;
+  final Animation<double> secondaryAnimation;
+  final bool dark;
+
+  @override
+  _RenderRouteDepthSurface createRenderObject(BuildContext context) =>
+      _RenderRouteDepthSurface(
+        animation: animation,
+        secondaryAnimation: secondaryAnimation,
+        dark: dark,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderRouteDepthSurface renderObject,
+  ) {
+    renderObject.update(
+      animation: animation,
+      secondaryAnimation: secondaryAnimation,
+      dark: dark,
+    );
+  }
+}
+
+class _RenderRouteDepthSurface extends RenderProxyBox {
+  _RenderRouteDepthSurface({
+    required Animation<double> animation,
+    required Animation<double> secondaryAnimation,
+    required bool dark,
+  }) : _animation = animation,
+       _secondaryAnimation = secondaryAnimation,
+       _dark = dark;
+
+  Animation<double> _animation;
+  Animation<double> _secondaryAnimation;
+  bool _dark;
+  final _transformLayer = LayerHandle<TransformLayer>();
+
+  void _tick() => markNeedsPaint();
+
+  void update({
+    required Animation<double> animation,
+    required Animation<double> secondaryAnimation,
+    required bool dark,
+  }) {
+    if (!identical(_animation, animation)) {
+      if (attached) _animation.removeListener(_tick);
+      _animation = animation;
+      if (attached) _animation.addListener(_tick);
+    }
+    if (!identical(_secondaryAnimation, secondaryAnimation)) {
+      if (attached) _secondaryAnimation.removeListener(_tick);
+      _secondaryAnimation = secondaryAnimation;
+      if (attached) _secondaryAnimation.addListener(_tick);
+    }
+    if (_dark != dark) {
+      _dark = dark;
+    }
+    markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _animation.addListener(_tick);
+    _secondaryAnimation.addListener(_tick);
+  }
+
+  @override
+  void detach() {
+    _animation.removeListener(_tick);
+    _secondaryAnimation.removeListener(_tick);
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    _transformLayer.layer = null;
+    super.dispose();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null || size.isEmpty) return;
+    final enter = _animation.value.clamp(0.0, 1.0);
+    final leave = _secondaryAnimation.value.clamp(0.0, 1.0);
+    final hasLeadingShadow = enter > 0.001 && enter < 0.999;
+    final hasLeaveDepth = leave > 0.001;
+
+    if (!hasLeadingShadow && !hasLeaveDepth) {
+      _transformLayer.layer = null;
+      super.paint(context, offset);
+      return;
+    }
+
+    void paintWithEdgeShadow(PaintingContext ctx, Offset off) {
+      if (hasLeadingShadow) {
+        final edgeAlpha =
+            math.sin(enter * math.pi) * (_dark ? 0.28 : 0.12);
+        if (edgeAlpha > 0.002) {
+          const shadowWidth = 18.0;
+          final shadowRect = Rect.fromLTWH(
+            off.dx - shadowWidth,
+            off.dy,
+            shadowWidth,
+            size.height,
+          );
+          ctx.canvas.drawRect(
+            shadowRect,
+            Paint()
+              ..shader = LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [
+                  Colors.transparent,
+                  Colors.black.withValues(alpha: edgeAlpha),
+                ],
+              ).createShader(shadowRect),
+          );
+        }
+      }
+      super.paint(ctx, off);
+    }
+
+    if (!hasLeaveDepth) {
+      _transformLayer.layer = null;
+      paintWithEdgeShadow(context, offset);
+      return;
+    }
+
+    final easedLeave = Curves.easeOutCubic.transform(leave);
+    final depthScale = 1.0 - 0.024 * easedLeave;
+    final scrimAlpha = easedLeave * (_dark ? 0.22 : 0.09);
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final matrix = Matrix4.identity()
+      ..setEntry(0, 0, depthScale)
+      ..setEntry(1, 1, depthScale)
+      ..setEntry(0, 3, cx * (1.0 - depthScale))
+      ..setEntry(1, 3, cy * (1.0 - depthScale));
+
+    _transformLayer.layer = context.pushTransform(
+      needsCompositing,
+      offset,
+      matrix,
+      (ctx, off) {
+        paintWithEdgeShadow(ctx, off);
+        if (scrimAlpha > 0.002) {
+          ctx.canvas.drawRect(
+            off & size,
+            Paint()..color = Colors.black.withValues(alpha: scrimAlpha),
+          );
+        }
+      },
+      oldLayer: _transformLayer.layer,
+    );
+  }
 }
 
 Future<T?> showJellySheet<T>({
@@ -1469,9 +2634,17 @@ Future<T?> showJellySheet<T>({
 
 /// The trigger holds its layout slot while its material stretches into the
 /// route. Restore it after the reverse transition, never behind a second lens.
+///
+/// Uses a zero-saveLayer [RenderProxyBox] paint skip rather than [Opacity],
+/// keeping resting glass buttons inside their enclosing [lgw.GlassBackdropGroup].
 class GlassMenuAnchor extends StatefulWidget {
   const GlassMenuAnchor({super.key, required this.child});
   final Widget child;
+
+  /// Whether the enclosing [GlassMenuAnchor] is currently hiding its trigger
+  /// slot (exposed for widget tests).
+  static bool isOpenOf(BuildContext context) =>
+      context.findAncestorStateOfType<_GlassMenuAnchorState>()?.open ?? false;
 
   @override
   State<GlassMenuAnchor> createState() => _GlassMenuAnchorState();
@@ -1487,11 +2660,50 @@ class _GlassMenuAnchorState extends State<GlassMenuAnchor> {
   @override
   Widget build(BuildContext context) => IgnorePointer(
     ignoring: open,
-    child: ExcludeSemantics(
+    child: ExcludeFocus(
       excluding: open,
-      child: Opacity(opacity: open ? 0 : 1, child: widget.child),
+      child: ExcludeSemantics(
+        excluding: open,
+        child: _GlassMenuSlotHidden(hidden: open, child: widget.child),
+      ),
     ),
   );
+}
+
+class _GlassMenuSlotHidden extends SingleChildRenderObjectWidget {
+  const _GlassMenuSlotHidden({required this.hidden, required super.child});
+
+  final bool hidden;
+
+  @override
+  _RenderGlassMenuSlotHidden createRenderObject(BuildContext context) =>
+      _RenderGlassMenuSlotHidden(hidden: hidden);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderGlassMenuSlotHidden renderObject,
+  ) {
+    renderObject.hidden = hidden;
+  }
+}
+
+class _RenderGlassMenuSlotHidden extends RenderProxyBox {
+  _RenderGlassMenuSlotHidden({required bool hidden}) : _hidden = hidden;
+
+  bool _hidden;
+  bool get hidden => _hidden;
+  set hidden(bool value) {
+    if (_hidden == value) return;
+    _hidden = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_hidden) return;
+    super.paint(context, offset);
+  }
 }
 
 final _activeGlassOverlays = Expando<bool>('active-glass-overlay');
@@ -1626,13 +2838,13 @@ class _GlassOverlaySurfaceState extends State<GlassOverlaySurface> {
     transparent: widget.transparent,
     radius: 28,
     thickness: 20,
-    elevated: false,
+    elevated: true,
     preserveOptics: widget.preserveOptics,
     morph: widget.morph,
-    // Panels contain several labels: soften the underlying text/controls so
-    // they do not read as a second, stationary set of foreground glyphs.
-    // The shared tint/opacity stays untouched; navigation keeps its clear core.
-    blur: math.min(12, GlassAppearance.of(context).blur),
+    // Panels pass the full slider blur (`0..24`) into EasyGlassOptics's
+    // Weber-Fechner perceptual curve so softening progresses evenly from
+    // `0` to `24` with no dead cap at the midpoint.
+    blur: GlassAppearance.of(context).blur,
     child: KeyedSubtree(key: _contentKey, child: widget.child),
   );
 }
@@ -1698,72 +2910,97 @@ class GlassMenuItem extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.selected = false,
+    this.destructive = false,
     this.order = 0,
   });
   final String label;
   final VoidCallback onPressed;
   final bool selected;
+  final bool destructive;
   final int order;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    selected: selected,
-    child: JellyTapSurface(
-      onTap: onPressed,
-      child: GlassForeground(
-        child: ArchivePart(
-          start: .06 + order.clamp(0, 8) * .025,
-          end: .62 + order.clamp(0, 8) * .025,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 52),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: selected
-                  ? Theme.of(
-                      context,
-                    ).colorScheme.onSurface.withValues(alpha: .9)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
-            ),
-            child: Row(
-              children: [
-                ExcludeSemantics(
-                  child: SizedBox(
-                    width: 3,
-                    height: 3,
-                    child: ColoredBox(
-                      color: selected
-                          ? Theme.of(context).colorScheme.surface
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final accentFill = destructive
+        ? scheme.error
+        : ArchiveDesign.accentColor(scheme.brightness);
+    final selectedForeground = destructive
+        ? scheme.onError
+        : (scheme.brightness == Brightness.dark ? ink : Colors.white);
+    final normalColor = destructive ? scheme.error : null;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: JellyTapSurface(
+        onTap: () {
+          if (destructive) {
+            unawaited(HapticFeedback.mediumImpact());
+          } else {
+            unawaited(HapticFeedback.selectionClick());
+          }
+          onPressed();
+        },
+        child: GlassForeground(
+          child: ArchivePart(
+            start: .05 + order.clamp(0, 8) * .028,
+            end: .58 + order.clamp(0, 8) * .028,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 52),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: selected ? accentFill : Colors.transparent,
+                borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+              ),
+              child: Row(
+                children: [
+                  ExcludeSemantics(
+                    child: SizedBox(
+                      width: 4,
+                      height: 4,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? selectedForeground
+                              : (destructive
+                                    ? scheme.error.withValues(alpha: .8)
+                                    : scheme.onSurfaceVariant.withValues(
+                                        alpha: .7,
+                                      )),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: AppText(
-                    label,
-                    style: TextStyle(
-                      color: selected
-                          ? Theme.of(context).colorScheme.surface
-                          : null,
-                      fontSize: 14,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppText(
+                      label,
+                      style: TextStyle(
+                        color: selected ? selectedForeground : normalColor,
+                        fontSize: 14,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
                     ),
                   ),
-                ),
-                if (selected)
-                  Icon(
-                    CupertinoIcons.check_mark,
-                    size: 17,
-                    color: Theme.of(context).colorScheme.surface,
-                  ),
-              ],
+                  if (selected)
+                    ExcludeSemantics(
+                      child: Icon(
+                        CupertinoIcons.check_mark,
+                        size: 17,
+                        color: selectedForeground,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _GlassOverlayRoute<T> extends PopupRoute<T> {
@@ -1792,15 +3029,46 @@ class _GlassOverlayRoute<T> extends PopupRoute<T> {
   final double? heightFactor;
   final Widget Function(Widget)? surfaceWrapper;
 
+  final _sheetDepth = ValueNotifier<double>(0);
+  double _sheetDragRatio = 0;
+
+  void _syncSheetDepth() {
+    if (kind != GlassOverlayKind.sheet || reduceMotion) {
+      _sheetDepth.value = 0;
+      return;
+    }
+    final base = (previewing?.value ?? false) ? 0.0 : (animation?.value ?? 0.0);
+    _sheetDepth.value = (base * (1.0 - _sheetDragRatio)).clamp(0.0, 1.0);
+  }
+
+  void _onSheetDragProgress(double ratio) {
+    final next = ratio.clamp(0.0, 1.0);
+    if ((next - _sheetDragRatio).abs() < 0.002) return;
+    _sheetDragRatio = next;
+    _syncSheetDepth();
+  }
+
+  void _previewChanged() {
+    _syncSheetDepth();
+    changedInternalState();
+  }
+
   @override
   void install() {
     super.install();
-    previewing?.addListener(changedInternalState);
+    previewing?.addListener(_previewChanged);
+    if (kind == GlassOverlayKind.sheet && !reduceMotion) {
+      animation?.addListener(_syncSheetDepth);
+      GlassSheetDepth.attach(_sheetDepth);
+    }
   }
 
   @override
   void dispose() {
-    previewing?.removeListener(changedInternalState);
+    previewing?.removeListener(_previewChanged);
+    animation?.removeListener(_syncSheetDepth);
+    GlassSheetDepth.detach(_sheetDepth);
+    _sheetDepth.dispose();
     super.dispose();
   }
 
@@ -1813,10 +3081,17 @@ class _GlassOverlayRoute<T> extends PopupRoute<T> {
   @override
   bool get barrierDismissible => true;
   @override
-  Color get barrierColor =>
-      kind == GlassOverlayKind.menu || (previewing?.value ?? false)
-      ? Colors.transparent
-      : Colors.black.withValues(alpha: .16);
+  Color get barrierColor {
+    if (kind == GlassOverlayKind.menu || (previewing?.value ?? false)) {
+      return Colors.transparent;
+    }
+    final brightness = navigator?.context != null
+        ? Theme.of(navigator!.context).brightness
+        : WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    return Colors.black.withValues(
+      alpha: brightness == Brightness.dark ? .34 : .16,
+    );
+  }
   @override
   String get barrierLabel => '关闭弹层';
 
@@ -1845,6 +3120,7 @@ class _GlassOverlayRoute<T> extends PopupRoute<T> {
           ? _GlassSheet(
               reduceMotion: reduceMotion,
               previewing: previewing,
+              onDragProgress: _onSheetDragProgress,
               child: ArchiveMotionScope(
                 animation: animation,
                 enabled: !reduceMotion,
@@ -1869,10 +3145,14 @@ class _GlassOverlayRoute<T> extends PopupRoute<T> {
     );
     final surface = surfaceWrapper?.call(material) ?? material;
     return themes.wrap(
-      GlassAppearance(
-        blur: appearance.blur,
-        opacity: appearance.opacity,
-        child: Material(
+      RouteGlassMotionScope(
+        animation: animation,
+        secondaryAnimation: secondaryAnimation,
+        useModalRoute: false,
+        child: GlassAppearance(
+          blur: appearance.blur,
+          opacity: appearance.opacity,
+          child: Material(
           type: MaterialType.transparency,
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -1911,6 +3191,7 @@ class _GlassOverlayRoute<T> extends PopupRoute<T> {
             },
           ),
         ),
+      ),
       ),
     );
   }
@@ -1991,10 +3272,12 @@ class _GlassSheet extends StatefulWidget {
     required this.child,
     required this.reduceMotion,
     this.previewing,
+    this.onDragProgress,
   });
   final Widget child;
   final bool reduceMotion;
   final ValueListenable<bool>? previewing;
+  final ValueChanged<double>? onDragProgress;
   @override
   State<_GlassSheet> createState() => _GlassSheetState();
 }
@@ -2003,20 +3286,48 @@ class _GlassSheetState extends State<_GlassSheet>
     with SingleTickerProviderStateMixin {
   late final AnimationController _drag = AnimationController.unbounded(
     vsync: this,
-  );
+  )..addListener(_notifyDragProgress);
   final _surfaceKey = GlobalKey();
   bool _cancelled = false;
+
+  void _notifyDragProgress() {
+    final cb = widget.onDragProgress;
+    if (cb == null) return;
+    final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
+    final height = box != null && box.hasSize ? box.size.height : 360.0;
+    cb((_drag.value / math.max(120.0, height)).clamp(0.0, 1.0));
+  }
+
   @override
   void dispose() {
+    _drag.removeListener(_notifyDragProgress);
     _drag.dispose();
     super.dispose();
   }
 
-  void _restore() {
+  double _rawDrag = 0;
+  int _restoreToken = 0;
+
+  void _restore([double velocity = 0]) {
+    _rawDrag = 0;
+    final token = ++_restoreToken;
     if (widget.reduceMotion || MediaQuery.disableAnimationsOf(context)) {
       _drag.value = 0;
     } else {
-      _drag.animateTo(0, duration: NovelMotion.enter, curve: NovelMotion.ease);
+      _drag
+          .animateWith(
+            SpringSimulation(
+              NovelMotion.crispSpring,
+              _drag.value,
+              0,
+              velocity.clamp(-2400.0, 2400.0),
+            ),
+          )
+          .whenComplete(() {
+            if (mounted && token == _restoreToken && _drag.value.abs() < .05) {
+              _drag.value = 0;
+            }
+          });
     }
   }
 
@@ -2025,9 +3336,18 @@ class _GlassSheetState extends State<_GlassSheet>
     onPointerDown: (_) => _cancelled = false,
     onPointerCancel: (_) => _cancelled = true,
     child: GestureDetector(
-      onVerticalDragStart: (_) => _drag.stop(),
-      onVerticalDragUpdate: (details) =>
-          _drag.value = math.max(0, _drag.value + details.delta.dy),
+      onVerticalDragStart: (_) {
+        _restoreToken++;
+        _drag.stop();
+        _rawDrag = _drag.value;
+      },
+      onVerticalDragUpdate: (details) {
+        _rawDrag += details.delta.dy;
+        // Downward drag follows 1:1; upward overdrag yields rubber-band tension.
+        _drag.value = _rawDrag >= 0
+            ? _rawDrag
+            : -20 * (1 - math.exp(_rawDrag / 85));
+      },
       onVerticalDragEnd: (details) {
         if (_cancelled) {
           _restore();
@@ -2035,11 +3355,11 @@ class _GlassSheetState extends State<_GlassSheet>
         }
         final box =
             _surfaceKey.currentContext!.findRenderObject()! as RenderBox;
-        if ((details.primaryVelocity ?? 0) > 550 ||
-            _drag.value > box.size.height * .24) {
+        final velocity = details.primaryVelocity ?? 0;
+        if (velocity > 550 || _drag.value > box.size.height * .24) {
           Navigator.of(context).pop();
         } else {
-          _restore();
+          _restore(velocity);
         }
       },
       onVerticalDragCancel: _restore,
@@ -2056,20 +3376,20 @@ class _GlassSheetState extends State<_GlassSheet>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const SizedBox(height: 12),
+              const SizedBox(height: 11),
               ValueListenableBuilder<bool>(
                 valueListenable:
                     widget.previewing ?? const AlwaysStoppedAnimation(false),
                 builder: (context, previewing, child) =>
                     Opacity(opacity: previewing ? 0 : 1, child: child),
                 child: Container(
-                  width: 32,
-                  height: 3,
+                  width: 38,
+                  height: 4,
                   decoration: BoxDecoration(
                     color: Theme.of(
                       context,
-                    ).colorScheme.onSurface.withValues(alpha: .18),
-                    borderRadius: BorderRadius.circular(2),
+                    ).colorScheme.onSurface.withValues(alpha: .22),
+                    borderRadius: BorderRadius.circular(2.5),
                   ),
                 ),
               ),
@@ -2086,3 +3406,57 @@ class _GlassSheetState extends State<_GlassSheet>
     ),
   );
 }
+
+Future<bool> confirmNovelAction(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String confirmLabel,
+  String cancelLabel = '取消',
+  bool reduceMotion = false,
+  bool destructive = true,
+}) async =>
+    await showJellySheet<bool>(
+      context: context,
+      reduceMotion: reduceMotion,
+      builder: (sheet) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AppText(
+              title,
+              style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 14),
+            Flexible(
+              fit: FlexFit.loose,
+              child: SingleChildScrollView(
+                child: AppText(
+                  message,
+                  style: const TextStyle(height: 1.6),
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+            GlassTextButton(
+              tone: destructive
+                  ? GlassButtonTone.destructive
+                  : GlassButtonTone.primary,
+              onPressed: () {
+                if (destructive) unawaited(HapticFeedback.mediumImpact());
+                Navigator.pop(sheet, true);
+              },
+              child: AppText(confirmLabel),
+            ),
+            const SizedBox(height: 8),
+            GlassTextButton(
+              onPressed: () => Navigator.pop(sheet, false),
+              child: AppText(cancelLabel),
+            ),
+          ],
+        ),
+      ),
+    ) ==
+    true;

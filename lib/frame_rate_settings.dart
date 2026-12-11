@@ -115,11 +115,18 @@ class _FrameRateOptionsState extends State<FrameRateOptions>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Row(
+            Row(
               children: [
-                Icon(CupertinoIcons.speedometer, size: 20),
-                SizedBox(width: 10),
-                AppText(
+                SharedElementHero.iconBadge(
+                  context,
+                  icon: CupertinoIcons.speedometer,
+                  tag: null,
+                  size: 32,
+                  iconSize: 17,
+                  radius: ArchiveDesign.chipRadius,
+                ),
+                const SizedBox(width: 12),
+                const AppText(
                   '帧率偏好',
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 ),
@@ -154,6 +161,17 @@ class _FrameRateOptionsState extends State<FrameRateOptions>
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),
                 child: InlineSkeleton(width: 160, height: 16, label: '正在读取刷新率'),
+              )
+            else if (settings.error == null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: AppText(
+                  '当前设备由系统自动管理刷新率',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
             const SizedBox(height: 10),
             const AppText(
@@ -162,7 +180,13 @@ class _FrameRateOptionsState extends State<FrameRateOptions>
             ),
             if (settings.error != null) ...[
               const SizedBox(height: 8),
-              AppText(settings.error!, style: const TextStyle(fontSize: 12)),
+              AppText(
+                settings.error!,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
               GlassTextButton(
                 onPressed: settings.busy ? null : settings.load,
                 child: const AppText('重新读取'),

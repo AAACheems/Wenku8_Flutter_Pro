@@ -27,6 +27,11 @@ class LibraryWorkspace extends StatefulWidget {
     return true;
   }
 
+  static bool isOpenOf(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<_WorkspaceScope>();
+    return scope?.open ?? false;
+  }
+
   static bool close(BuildContext context) {
     final scope = context.getInheritedWidgetOfExactType<_WorkspaceScope>();
     if (scope?.owner._detail == null) return false;
@@ -145,6 +150,7 @@ class _LibraryWorkspaceState extends State<LibraryWorkspace>
       return _WorkspaceScope(
         owner: this,
         enabled: wide,
+        open: selected,
         child: PopScope<void>(
           canPop: !selected,
           onPopInvokedWithResult: (didPop, _) {
@@ -164,11 +170,11 @@ class _LibraryWorkspaceState extends State<LibraryWorkspace>
                       bottom: 0,
                       width: master,
                       child: Offstage(
-                        offstage: selected && !wide,
+                        offstage: selected && !wide && !_closing,
                         child: TickerMode(
-                          enabled: !selected || wide,
+                          enabled: !selected || wide || _closing,
                           child: ExcludeFocus(
-                            excluding: selected && !wide,
+                            excluding: selected && !wide && !_closing,
                             child: LibraryReflowScope(
                               controller: _reflow,
                               enabled:
@@ -247,13 +253,15 @@ class _WorkspaceScope extends InheritedWidget {
   const _WorkspaceScope({
     required this.owner,
     required this.enabled,
+    required this.open,
     required super.child,
   });
   final _LibraryWorkspaceState owner;
   final bool enabled;
+  final bool open;
   @override
   bool updateShouldNotify(_WorkspaceScope oldWidget) =>
-      enabled != oldWidget.enabled;
+      enabled != oldWidget.enabled || open != oldWidget.open;
 }
 
 class _PaneMedia extends StatelessWidget {

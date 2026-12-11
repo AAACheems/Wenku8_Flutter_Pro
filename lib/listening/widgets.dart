@@ -1,11 +1,16 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 
 import '../app_interactions.dart';
 import '../app_ui.dart';
 import '../catalog.dart';
+import '../performance_preferences.dart';
 import '../reader_tools.dart' show ReaderValueSlider;
 import '../reader_speech_highlight.dart';
 import '../ui_notifiers.dart';
@@ -45,6 +50,7 @@ Future<void> showListeningPanel(
     novel: novel,
     chapter: chapter,
     paragraph: paragraph,
+    reduceMotion: reduceMotion,
   ),
 );
 
@@ -56,16 +62,20 @@ class ListeningPanel extends StatefulWidget {
     required this.chapter,
     this.paragraph = 0,
     this.embedded = false,
+    this.reduceMotion = false,
   });
   final ListeningController controller;
   final Novel novel;
   final int chapter, paragraph;
   final bool embedded;
+  final bool reduceMotion;
   @override
   State<ListeningPanel> createState() => _ListeningPanelState();
 }
 
 class _ListeningPanelState extends State<ListeningPanel> {
+  int? _sleepMinutes;
+
   Future<void> _configureCustom() async {
     final settings = widget.controller.customSpeech;
     if (settings == null) return;
@@ -126,37 +136,37 @@ class _ListeningPanelState extends State<ListeningPanel> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
             ],
-            AppText(
-              own && state.active ? state.novel!.title : widget.novel.title,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 6),
-            AppText(
-              '当前音源 · ${switch (state.voice.source) {
-                ListeningSource.system => '系统离线',
-                ListeningSource.custom => '自定义接口',
-                _ => '自然在线',
-              }} · ${state.voice.label}',
-              style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 6),
-            AppText(
-              own && state.current != null
+            _ListeningHeaderCard(
+              novel: own && state.active ? state.novel! : widget.novel,
+              sourceText:
+                  '当前音源 · ${switch (state.voice.source) {
+                    ListeningSource.system => '系统离线',
+                    ListeningSource.custom => '自定义接口',
+                    _ => '自然在线',
+                  }} · ${state.voice.label}',
+              chapterText: own && state.current != null
                   ? '第 ${state.chapter + 1} 章 · ${state.chapterTitle}'
                   : '从第 ${widget.chapter + 1} 章当前段落开始',
-              style: const TextStyle(fontSize: 13),
+              playing: own && state.requestingPlayback,
+              progress: widget.controller.progress,
             ),
             if (own && state.active)
               _ListeningTransportStatus(phase: state.phase),
             if (own && state.error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: AppText(state.error!),
+                child: Semantics(
+                  liveRegion: true,
+                  child: AppText(
+                    state.error!,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
               ),
             if (own && state.skippedSegments > 0)
               Padding(
@@ -211,6 +221,7 @@ class _ListeningPanelState extends State<ListeningPanel> {
                 ),
                 GlassIconButton(
                   key: const ValueKey('listening-play-pause'),
+                  tone: GlassButtonTone.primary,
                   icon: own && (state.requestingPlayback)
                       ? CupertinoIcons.pause_fill
                       : CupertinoIcons.play_fill,
@@ -254,9 +265,11 @@ class _ListeningPanelState extends State<ListeningPanel> {
                 builder: (context, progress, _) =>
                     TweenAnimationBuilder<double>(
                       tween: Tween(end: progress.fraction),
-                      duration: MediaQuery.disableAnimationsOf(context)
+                      duration: widget.reduceMotion ||
+                              MediaQuery.disableAnimationsOf(context)
                           ? Duration.zero
                           : const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
                       builder: (context, fraction, _) => ReaderValueSlider(
                         key: ValueKey((state.novel?.id, state.chapter)),
                         sliderKey: const ValueKey('listening-position'),
@@ -402,22 +415,45 @@ class _ListeningPanelState extends State<ListeningPanel> {
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
               Wrap(
-                spacing: 4,
+                spacing: 8,
+                runSpacing: 8,
                 children: [
                   for (final minutes in [15, 30, 60])
                     GlassTextButton(
-                      onPressed: () => widget.controller.setSleep(
-                        duration: Duration(minutes: minutes),
-                      ),
+                      selected:
+                          !state.sleepAfterChapter &&
+                          state.sleepUntil != null &&
+                          (_sleepMinutes == minutes ||
+                              (_sleepMinutes == null &&
+                                  (state.sleepUntil!
+                                              .difference(DateTime.now())
+                                              .inMinutes -
+                                          minutes)
+                                      .abs() <=
+                                      1)),
+                      onPressed: () {
+                        setState(() => _sleepMinutes = minutes);
+                        widget.controller.setSleep(
+                          duration: Duration(minutes: minutes),
+                        );
+                      },
                       child: AppText('$minutes 分钟'),
                     ),
                   GlassTextButton(
-                    onPressed: () =>
-                        widget.controller.setSleep(afterChapter: true),
+                    selected: state.sleepAfterChapter,
+                    onPressed: () {
+                      setState(() => _sleepMinutes = null);
+                      widget.controller.setSleep(afterChapter: true);
+                    },
                     child: const AppText('本章结束'),
                   ),
                   GlassTextButton(
-                    onPressed: () => widget.controller.setSleep(),
+                    selected:
+                        !state.sleepAfterChapter && state.sleepUntil == null,
+                    onPressed: () {
+                      setState(() => _sleepMinutes = null);
+                      widget.controller.setSleep();
+                    },
                     child: const AppText('关闭定时'),
                   ),
                 ],
@@ -517,37 +553,46 @@ class _ListeningPanelState extends State<ListeningPanel> {
                             ),
                           ),
                         for (final voice in available)
-                          Semantics(
-                            selected:
-                                state.voice.id == voice.id &&
-                                state.voice.engine == voice.engine,
-                            child: GlassTextButton(
-                              key: ValueKey(
-                                'listening-voice-${voice.engine}-${voice.id}',
-                              ),
-                              onPressed: () => _voice(voice),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: AppText(
-                                      voice.label,
-                                      style: const TextStyle(fontSize: 13),
+                          Builder(
+                            builder: (context) {
+                              final chosen =
+                                  state.voice.id == voice.id &&
+                                  state.voice.engine == voice.engine;
+                              return GlassTextButton(
+                                key: ValueKey(
+                                  'listening-voice-${voice.engine}-${voice.id}',
+                                ),
+                                selected: chosen,
+                                onPressed: () => _voice(voice),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: AppText(
+                                        voice.label,
+                                        style: const TextStyle(fontSize: 13),
+                                      ),
                                     ),
-                                  ),
-                                  SizedBox(
-                                    width: 20,
-                                    child:
-                                        state.voice.id == voice.id &&
-                                            state.voice.engine == voice.engine
-                                        ? const Icon(
-                                            CupertinoIcons.checkmark,
-                                            size: 16,
-                                          )
-                                        : null,
-                                  ),
-                                ],
-                              ),
-                            ),
+                                    SizedBox(
+                                      width: 20,
+                                      child: chosen
+                                          ? ExcludeSemantics(
+                                              child: Icon(
+                                                CupertinoIcons.checkmark,
+                                                size: 16,
+                                                color:
+                                                    ArchiveDesign.accentColor(
+                                                      Theme.of(
+                                                        context,
+                                                      ).brightness,
+                                                    ),
+                                              ),
+                                            )
+                                          : null,
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
                           ),
                         GlassTextButton(
                           onPressed: catalog.loading
@@ -677,13 +722,24 @@ class ListeningParagraphHighlight extends StatelessWidget {
         },
         child: child,
         builder: (context, state, child) {
-          final plane = CustomPaint(
-            key: ValueKey('listening-highlight-$paragraph'),
-            painter: _ListeningPlane(
-              active: state.current,
-              style: ReaderSpeechHighlightStyle.of(context),
-            ),
+          final style = ReaderSpeechHighlightStyle.of(context);
+          final reduceMotion = MediaQuery.disableAnimationsOf(context);
+          final plane = TweenAnimationBuilder<double>(
+            tween: Tween(end: state.current ? 1.0 : 0.0),
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
             child: child,
+            builder: (context, weight, child) => CustomPaint(
+              key: ValueKey('listening-highlight-$paragraph'),
+              painter: _ListeningPlane(
+                active: state.current,
+                weight: weight,
+                style: style,
+              ),
+              child: child,
+            ),
           );
           if (!state.own || !interactive) return plane;
           void activate() {
@@ -723,17 +779,731 @@ class ListeningParagraphHighlight extends StatelessWidget {
 }
 
 class _ListeningPlane extends CustomPainter {
-  const _ListeningPlane({required this.active, required this.style});
+  const _ListeningPlane({
+    required this.active,
+    required this.style,
+    this.weight = 1.0,
+  });
   final bool active;
+  final double weight;
   final ReaderSpeechHighlightStyle style;
   @override
   void paint(Canvas canvas, Size size) {
-    if (!active) return;
+    if (weight <= .001) return;
     final rect = Rect.fromLTWH(-8, -3, size.width + 16, size.height + 6);
-    style.paint(canvas, rect);
+    style.paint(canvas, rect, opacity: weight);
   }
 
   @override
   bool shouldRepaint(_ListeningPlane oldDelegate) =>
-      active != oldDelegate.active || style != oldDelegate.style;
+      active != oldDelegate.active ||
+      weight != oldDelegate.weight ||
+      style != oldDelegate.style;
+}
+
+/// Four-bar editorial audio equalizer. Reacts smoothly to playback progress ticks
+/// plus a finite rhythmic entrance burst on play, leaving zero idle tickers.
+class ListeningWaveform extends StatefulWidget {
+  const ListeningWaveform({
+    super.key,
+    required this.playing,
+    this.progress,
+    this.color,
+    this.height = 16,
+  });
+  final bool playing;
+  final ValueListenable<ListeningProgress>? progress;
+  final Color? color;
+  final double height;
+
+  @override
+  State<ListeningWaveform> createState() => _ListeningWaveformState();
+}
+
+class _ListeningWaveformState extends State<ListeningWaveform>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _burst;
+  bool _reduceMotion = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _burst = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+      value: 1,
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        !PerformanceScope.of(context).motion;
+    if (_reduceMotion) {
+      _burst.stop();
+      _burst.value = 1;
+    }
+  }
+
+  @override
+  void didUpdateWidget(ListeningWaveform oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.playing && !oldWidget.playing && !_reduceMotion) {
+      _burst.forward(from: 0);
+    } else if (!widget.playing && oldWidget.playing) {
+      _burst.stop();
+      _burst.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _burst.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color =
+        widget.color ?? ArchiveDesign.accentColor(Theme.of(context).brightness);
+    final listenable = widget.progress != null
+        ? Listenable.merge([_burst, widget.progress!])
+        : _burst;
+    return SizedBox(
+      width: 18,
+      height: widget.height,
+      child: AnimatedBuilder(
+        animation: listenable,
+        builder: (context, _) {
+          final ms = widget.progress?.value.position.inMilliseconds ?? 0;
+          final phase = _reduceMotion
+              ? 0.0
+              : (ms / 260.0) + _burst.value * math.pi * 2;
+          return CustomPaint(
+            painter: _WaveformPainter(
+              playing: widget.playing,
+              phase: phase,
+              color: color,
+              staticPose: _reduceMotion,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _WaveformPainter extends CustomPainter {
+  const _WaveformPainter({
+    required this.playing,
+    required this.phase,
+    required this.color,
+    required this.staticPose,
+  });
+  final bool playing;
+  final double phase;
+  final Color color;
+  final bool staticPose;
+
+  static const _rest = [.30, .54, .38, .26];
+  static const _freqs = [1.0, 1.42, 1.18, 1.65];
+  static const _offsets = [0.0, 1.2, 2.5, 3.8];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+    const count = 4;
+    final step = size.width / count;
+    for (var i = 0; i < count; i++) {
+      final level = !playing
+          ? _rest[i]
+          : staticPose
+          ? (.38 + (i.isOdd ? .36 : .18))
+          : (.26 +
+                .68 *
+                    (.5 + .5 * math.sin(phase * _freqs[i] + _offsets[i])));
+      final barH = (size.height * level).clamp(3.0, size.height);
+      final x = step * (i + .5);
+      final cy = size.height / 2;
+      canvas.drawLine(
+        Offset(x, cy - barH / 2),
+        Offset(x, cy + barH / 2),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WaveformPainter old) =>
+      playing != old.playing ||
+      phase != old.phase ||
+      color != old.color ||
+      staticPose != old.staticPose;
+}
+
+class _ListeningHeaderCard extends StatelessWidget {
+  const _ListeningHeaderCard({
+    required this.novel,
+    required this.sourceText,
+    required this.chapterText,
+    required this.playing,
+    required this.progress,
+  });
+  final Novel novel;
+  final String sourceText;
+  final String chapterText;
+  final bool playing;
+  final ValueListenable<ListeningProgress> progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    return CoverAtmosphereBuilder(
+      novel: novel,
+      builder: (context, accent) => Container(
+        constraints: const BoxConstraints(minHeight: 88),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              accent.withValues(alpha: dark ? .22 : .16),
+              scheme.surface.withValues(alpha: dark ? .64 : .86),
+            ],
+          ),
+          border: Border.all(
+            color: accent.withValues(alpha: dark ? .28 : .22),
+            width: .7,
+          ),
+        ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(ArchiveDesign.coverRadius),
+              child: NovelCover(novel, width: 46, height: 66),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AppText(
+                          novel.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ListeningWaveform(
+                        playing: playing,
+                        progress: progress,
+                        color: ArchiveDesign.accentColor(scheme.brightness),
+                        height: 15,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  AppText(
+                    sourceText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: scheme.onSurface.withValues(alpha: dark ? .78 : .82),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  AppText(
+                    chapterText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Draggable, edge-collapsible floating listening orb / pill that persists
+/// across both Home and Reader while a listening session is active, and
+/// disappears completely with zero cost when idle.
+class ListeningMiniDock extends StatefulWidget {
+  const ListeningMiniDock({
+    super.key,
+    required this.controller,
+    this.reduceMotion = false,
+    this.initialCollapsed = false,
+    this.initialYFraction = .76,
+    this.onOpenPanel,
+  });
+
+  final ListeningController controller;
+  final bool reduceMotion;
+  final bool initialCollapsed;
+  final double initialYFraction;
+  final VoidCallback? onOpenPanel;
+
+  @override
+  State<ListeningMiniDock> createState() => _ListeningMiniDockState();
+}
+
+class _ListeningMiniDockState extends State<ListeningMiniDock>
+    with SingleTickerProviderStateMixin {
+  late bool _collapsed = widget.initialCollapsed;
+  bool _dockRight = true;
+  late double _yFraction = widget.initialYFraction.clamp(0.0, 1.0);
+  Offset _drag = Offset.zero;
+  AnimationController? _snap;
+  Offset _snapStart = Offset.zero;
+
+  bool get _reduced =>
+      widget.reduceMotion || MediaQuery.disableAnimationsOf(context);
+
+  void _snapTick() {
+    final snap = _snap;
+    if (snap == null || !mounted) return;
+    // SpringSimulation (NovelMotion.crispSpring) is underdamped and naturally
+    // overshoots > 1.0; never feed it into Curves.easeOutCubic.transform().
+    final t = snap.value;
+    setState(() => _drag = _snapStart * (1.0 - t));
+  }
+
+  void _animateSnapBack([double velocity = 0]) {
+    if (_reduced || _drag == Offset.zero) {
+      setState(() => _drag = Offset.zero);
+      return;
+    }
+    final snap = _snap ??=
+        AnimationController(vsync: this, duration: NovelMotion.enter)
+          ..addListener(_snapTick);
+    _snapStart = _drag;
+    snap.stop();
+    snap.value = 0;
+    snap.animateWith(
+      SpringSimulation(
+        NovelMotion.crispSpring,
+        0,
+        1,
+        (velocity / 800).clamp(-3.0, 3.0),
+      ),
+    );
+  }
+
+  void _toggleCollapse(bool collapsed) {
+    if (_collapsed == collapsed) return;
+    HapticFeedback.selectionClick();
+    setState(() => _collapsed = collapsed);
+  }
+
+  void _open(BuildContext context, ListeningSnapshot session) {
+    if (widget.onOpenPanel != null) {
+      widget.onOpenPanel!();
+      return;
+    }
+    if (session.novel == null || !session.active) return;
+    showListeningPanel(
+      context,
+      controller: widget.controller,
+      novel: session.novel!,
+      chapter: session.chapter,
+      paragraph: session.current?.paragraph ?? 0,
+      reduceMotion: widget.reduceMotion,
+    );
+  }
+
+  Future<void> _togglePlayback(ListeningSnapshot session) async {
+    HapticFeedback.selectionClick();
+    try {
+      if (session.requestingPlayback) {
+        await widget.controller.pause();
+      } else {
+        await widget.controller.resume();
+      }
+    } catch (_) {
+      if (mounted) showNovelFeedback(context, '听书操作暂未完成，请重试');
+    }
+  }
+
+  @override
+  void dispose() {
+    _snap?.removeListener(_snapTick);
+    _snap?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SelectedValueBuilder<
+    ListeningSnapshot,
+    ({bool active, Novel? novel, int chapter, String title, bool playing})
+  >(
+    listenable: widget.controller.snapshot,
+    select: (s) => (
+      active: s.active,
+      novel: s.novel,
+      chapter: s.chapter,
+      title: s.chapterTitle,
+      playing: s.requestingPlayback,
+    ),
+    builder: (context, state, _) {
+      if (!state.active || state.novel == null) {
+        return const SizedBox.shrink();
+      }
+      final novel = state.novel!;
+      final media = MediaQuery.of(context);
+      final size = media.size;
+      final topMin = media.padding.top + FrostedHeader.toolbarHeight + 16;
+      final bottomReserve = math.max(
+        media.padding.bottom + 128,
+        media.viewInsets.bottom + 68,
+      );
+      final bottomMax = math.max(topMin, size.height - bottomReserve);
+      final band = math.max(1.0, bottomMax - topMin);
+      final baseY = topMin + band * _yFraction;
+      final minLeft = media.padding.left + 4.0;
+      final maxRightInset = media.padding.right + 4.0;
+      final usableWidth = math.max(180.0, size.width - minLeft - maxRightInset);
+      final pillWidth = math.min(256.0, math.max(204.0, usableWidth - 24));
+      final edgeInset = _collapsed ? 8.0 : 14.0;
+      final width = _collapsed ? 48.0 : pillWidth;
+      final height = _collapsed ? 48.0 : 52.0;
+      final baseX = _dockRight
+          ? size.width - media.padding.right - width - edgeInset
+          : media.padding.left + edgeInset;
+      final left = (baseX + _drag.dx)
+          .clamp(minLeft, math.max(minLeft, size.width - maxRightInset - width))
+          .toDouble();
+      final top = (baseY + _drag.dy).clamp(topMin, bottomMax).toDouble();
+      final scheme = Theme.of(context).colorScheme;
+      final dark = scheme.brightness == Brightness.dark;
+      final accent = ArchiveDesign.accentColor(scheme.brightness);
+
+      return Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: left,
+            top: top,
+            child: GestureDetector(
+          key: const ValueKey('listening-mini-dock'),
+          onPanStart: (_) {
+            _snap?.stop();
+          },
+          onPanUpdate: (details) {
+            setState(() {
+              _drag += details.delta;
+            });
+          },
+          onPanEnd: (details) {
+            final finalY = (baseY + _drag.dy).clamp(topMin, bottomMax);
+            final newFraction = ((finalY - topMin) / band).clamp(0.0, 1.0);
+            final vx = details.velocity.pixelsPerSecond.dx;
+            var nextDockRight = _dockRight;
+            var nextCollapsed = _collapsed;
+            // Swiping horizontally toward the anchored edge collapses into orb;
+            // swiping away expands; crossing midpoint flips side.
+            final towardEdge = _dockRight ? _drag.dx : -_drag.dx;
+            final edgeVel = _dockRight ? vx : -vx;
+            if (!nextCollapsed && (towardEdge > 36 || edgeVel > 420)) {
+              nextCollapsed = true;
+              HapticFeedback.selectionClick();
+            } else if (nextCollapsed && (towardEdge < -32 || edgeVel < -380)) {
+              nextCollapsed = false;
+              HapticFeedback.selectionClick();
+            } else if ((baseX + _drag.dx + width / 2) < size.width / 2) {
+              nextDockRight = false;
+            } else {
+              nextDockRight = true;
+            }
+            final nextWidth = nextCollapsed ? 48.0 : pillWidth;
+            final nextEdge = nextCollapsed ? 8.0 : 14.0;
+            final targetX = nextDockRight
+                ? size.width - media.padding.right - nextWidth - nextEdge
+                : media.padding.left + nextEdge;
+            final residualX = (left - targetX).clamp(-size.width, size.width);
+            setState(() {
+              _yFraction = newFraction;
+              _dockRight = nextDockRight;
+              _collapsed = nextCollapsed;
+              _drag = Offset(residualX, 0);
+            });
+            _animateSnapBack(vx);
+          },
+          onPanCancel: () => _animateSnapBack(),
+          child: CoverAtmosphereBuilder(
+            novel: novel,
+            builder: (context, ambient) {
+              final tint = Color.lerp(
+                GlassAppearance.tintOf(
+                  context,
+                  opacity: GlassAppearance.of(context).opacity,
+                ),
+                ambient,
+                dark ? .24 : .14,
+              );
+              // Keep ONE persistent live LiquidGlass container and morph its
+              // bounds directly — never wrap live LiquidGlass in AnimatedSwitcher
+              // (FadeTransition / OpacityLayer) on Impeller.
+              return TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: _collapsed ? 0.0 : 1.0),
+                duration: _reduced ? Duration.zero : NovelMotion.micro,
+                curve: Curves.easeOutCubic,
+                builder: (context, openT, _) {
+                  final morphWidth = 48.0 + (pillWidth - 48.0) * openT;
+                  final morphHeight = 48.0 + (height - 48.0) * openT;
+                  final morphRadius = 24.0 + (26.0 - 24.0) * openT;
+                  return LiquidGlass(
+                    radius: morphRadius,
+                    elevated: true,
+                    tintColor: tint,
+                    onTap: _collapsed ? () => _toggleCollapse(false) : null,
+                    child: ClipRect(
+                      child: SizedBox(
+                        width: morphWidth,
+                        height: morphHeight,
+                        child: _collapsed
+                            ? Semantics(
+                                key: const ValueKey('listening-mini-orb'),
+                                button: true,
+                                label: '展开听书控制条 · ${novel.title}',
+                                child: Center(
+                                  child: ListeningWaveform(
+                                    playing: state.playing,
+                                    progress: widget.controller.progress,
+                                    color: accent,
+                                    height: 15,
+                                  ),
+                                ),
+                              )
+                            : Semantics(
+                                key: const ValueKey('listening-mini-pill'),
+                                label: '正在听书 · ${novel.title}',
+                                child: MediaQuery(
+                                  data: media.copyWith(
+                                    textScaler: media.textScaler.clamp(
+                                      maxScaleFactor: 1.25,
+                                    ),
+                                  ),
+                                  child: OverflowBox(
+                                    alignment: Alignment.centerLeft,
+                                    minWidth: pillWidth,
+                                    maxWidth: pillWidth,
+                                    minHeight: 52,
+                                    maxHeight: 52,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                        left: 8,
+                                        right: 4,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Semantics(
+                                              button: true,
+                                              label: '打开听书面板 · ${novel.title}',
+                                              child: GestureDetector(
+                                                behavior:
+                                                    HitTestBehavior.opaque,
+                                                onTap: () {
+                                                  HapticFeedback
+                                                      .selectionClick();
+                                                  _open(
+                                                    context,
+                                                    widget
+                                                        .controller
+                                                        .snapshot
+                                                        .value,
+                                                  );
+                                                },
+                                                child: Row(
+                                                  children: [
+                                                    ExcludeSemantics(
+                                                      child: ClipRRect(
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(6),
+                                                        child: NovelCover(
+                                                          novel,
+                                                          width: 28,
+                                                          height: 36,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    Expanded(
+                                                      child: Column(
+                                                        mainAxisAlignment:
+                                                            MainAxisAlignment
+                                                                .center,
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .start,
+                                                        children: [
+                                                          Row(
+                                                            children: [
+                                                              ListeningWaveform(
+                                                                playing: state
+                                                                    .playing,
+                                                                progress: widget
+                                                                    .controller
+                                                                    .progress,
+                                                                color: accent,
+                                                                height: 11,
+                                                              ),
+                                                              const SizedBox(
+                                                                width: 5,
+                                                              ),
+                                                              Expanded(
+                                                                child: AppText(
+                                                                  novel.title,
+                                                                  maxLines: 1,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style:
+                                                                      const TextStyle(
+                                                                        fontSize:
+                                                                            12,
+                                                                        fontWeight:
+                                                                            FontWeight.w600,
+                                                                        height:
+                                                                            1.2,
+                                                                      ),
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 1,
+                                                          ),
+                                                          AppText(
+                                                            '第 ${state.chapter + 1} 章',
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 10.5,
+                                                              color: scheme
+                                                                  .onSurfaceVariant,
+                                                              height: 1.2,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          Semantics(
+                                            button: true,
+                                            label: state.playing
+                                                ? '暂停听书'
+                                                : '继续听书',
+                                            child: GestureDetector(
+                                              key: const ValueKey(
+                                                'listening-mini-play-pause',
+                                              ),
+                                              behavior: HitTestBehavior.opaque,
+                                              onTap: () => _togglePlayback(
+                                                widget
+                                                    .controller
+                                                    .snapshot
+                                                    .value,
+                                              ),
+                                              child: SizedBox(
+                                                width: 44,
+                                                height: 48,
+                                                child: Center(
+                                                  child: AnimatedSwitcher(
+                                                    duration: _reduced
+                                                        ? Duration.zero
+                                                        : NovelMotion.contact,
+                                                    child: Icon(
+                                                      key: ValueKey(
+                                                        state.playing,
+                                                      ),
+                                                      state.playing
+                                                          ? CupertinoIcons
+                                                                .pause_fill
+                                                          : CupertinoIcons
+                                                                .play_fill,
+                                                      size: 16,
+                                                      color: accent,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 2),
+                                          Semantics(
+                                            button: true,
+                                            label: '贴边收起听书胶囊',
+                                            child: GestureDetector(
+                                              key: const ValueKey(
+                                                'listening-mini-collapse',
+                                              ),
+                                              behavior: HitTestBehavior.opaque,
+                                              onTap: () =>
+                                                  _toggleCollapse(true),
+                                              child: SizedBox(
+                                                width: 38,
+                                                height: 48,
+                                                child: Center(
+                                                  child: Icon(
+                                                    _dockRight
+                                                        ? CupertinoIcons
+                                                              .chevron_right
+                                                        : CupertinoIcons
+                                                              .chevron_left,
+                                                    size: 14,
+                                                    color:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ),
+        ],
+      );
+    },
+  );
 }

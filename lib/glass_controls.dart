@@ -3,10 +3,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:liquid_glass_easy/liquid_glass_easy.dart' as easy;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
-/// App adapters add controlled values, disabled states and accessibility to the
-/// package's own glass controls; the package still owns touch and lens motion.
+import 'app_language.dart';
+
+/// App adapters add controlled values, disabled states and accessibility to
+/// `liquid_glass_widgets`'s interactive glass controls; the package owns touch
+/// physics, refraction, and lifted liquid-lens motion.
 class AppGlassSwitch extends StatefulWidget {
   const AppGlassSwitch({
     super.key,
@@ -15,13 +18,17 @@ class AppGlassSwitch extends StatefulWidget {
     required this.activeColor,
     required this.inactiveColor,
     required this.thumbColor,
-    required this.style,
+    required this.settings,
     required this.reduceMotion,
+    this.quality = lgw.GlassQuality.premium,
   });
+
   final bool value, reduceMotion;
   final FutureOr<void> Function(bool)? onChanged;
   final Color activeColor, inactiveColor, thumbColor;
-  final easy.LiquidGlassStyle style;
+  final lgw.LiquidGlassSettings settings;
+  final lgw.GlassQuality quality;
+
   @override
   State<AppGlassSwitch> createState() => _AppGlassSwitchState();
 }
@@ -29,7 +36,9 @@ class AppGlassSwitch extends StatefulWidget {
 class _AppGlassSwitchState extends State<AppGlassSwitch> {
   bool? _pending;
   int _request = 0;
+
   bool get _value => _pending ?? widget.value;
+
   Future<void> _change(bool value) async {
     final action = widget.onChanged;
     if (action == null) return;
@@ -43,16 +52,20 @@ class _AppGlassSwitchState extends State<AppGlassSwitch> {
   }
 
   void _released(PointerEvent _) {
-    // A cancelled save can finish while the package still lets the finger own
-    // the thumb. Reconcile the controlled value after it releases that ownership.
+    // A cancelled save can finish while the finger still owns the thumb.
+    // Reconcile the controlled value once pointer ownership ends.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() {});
     });
   }
 
+  bool _focused = false;
+
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onChanged != null;
+    final highContrast = MediaQuery.highContrastOf(context);
+    final scheme = Theme.of(context).colorScheme;
     return Semantics(
       toggled: _value,
       enabled: enabled,
@@ -68,31 +81,54 @@ class _AppGlassSwitchState extends State<AppGlassSwitch> {
         },
         child: Focus(
           canRequestFocus: enabled,
+          descendantsAreFocusable: false,
+          descendantsAreTraversable: false,
+          onFocusChange: (focused) {
+            if (_focused != focused) setState(() => _focused = focused);
+          },
           child: IgnorePointer(
             ignoring: !enabled,
             child: ExcludeSemantics(
-              child: Listener(
-                onPointerUp: _released,
-                onPointerCancel: _released,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  child: easy.LiquidGlassSwitch(
-                    value: _value,
-                    horizontalDragOnly: true,
-                    onChanged: _change,
-                    activeColor: enabled
-                        ? widget.activeColor
-                        : widget.activeColor.withValues(alpha: .4),
-                    inactiveColor: enabled
-                        ? widget.inactiveColor
-                        : widget.inactiveColor.withValues(alpha: .5),
-                    thumbColor: enabled
-                        ? widget.thumbColor
-                        : widget.thumbColor.withValues(alpha: .55),
-                    style: widget.style,
-                    layout: const easy.LiquidGlassSwitchLayout().scaled(.9),
-                    reserveSwellRoom: true,
-                    reduceMotion: widget.reduceMotion,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: enabled ? () => _change(!_value) : null,
+                child: Listener(
+                  onPointerUp: _released,
+                  onPointerCancel: _released,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(24),
+                      border: _focused
+                          ? Border.all(color: scheme.primary, width: 2)
+                          : null,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        // Reserve horizontal room for the lifted liquid-lens bloom
+                        // so the thumb never clips or overlaps adjacent row text.
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Center(
+                          widthFactor: 1,
+                          child: lgw.GlassAccessibilityScope(
+                            reduceMotion: widget.reduceMotion,
+                            reduceTransparency: highContrast,
+                            child: lgw.GlassSwitch(
+                              value: _value,
+                              onChanged: enabled ? _change : null,
+                              activeColor: widget.activeColor,
+                              inactiveColor: widget.inactiveColor,
+                              thumbColor: widget.thumbColor,
+                              width: 54,
+                              height: 26,
+                              useOwnLayer: true,
+                              settings: widget.settings,
+                              quality: widget.quality,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -117,22 +153,31 @@ class AppGlassSlider extends StatefulWidget {
     required this.activeColor,
     required this.inactiveColor,
     required this.thumbColor,
-    required this.style,
+    required this.settings,
     required this.reduceMotion,
+    this.quality = lgw.GlassQuality.premium,
   });
+
   final double value, min, max;
   final int? divisions;
   final ValueChanged<double>? onChanged, onChangeStart, onChangeEnd;
   final Color activeColor, inactiveColor, thumbColor;
-  final easy.LiquidGlassStyle style;
+  final lgw.LiquidGlassSettings settings;
   final bool reduceMotion;
+  final lgw.GlassQuality quality;
+
   @override
   State<AppGlassSlider> createState() => _AppGlassSliderState();
 }
 
 class _AppGlassSliderState extends State<AppGlassSlider> {
-  late double _draft = widget.value;
+  static const double _thumbRadius = 15.0;
+
+  late double _draft = _quantize(widget.value);
   bool _dragging = false;
+  bool _focused = false;
+  double? _lastPointerLocalDx;
+
   double _quantize(double value) {
     final span = widget.max - widget.min;
     final steps = widget.divisions;
@@ -151,16 +196,68 @@ class _AppGlassSliderState extends State<AppGlassSlider> {
     widget.onChanged?.call(next);
   }
 
-  void _start(double _) {
+  void _start(double _, [double? maxWidth]) {
+    if (_dragging) return;
     _dragging = true;
     widget.onChangeStart?.call(_draft);
+    // HorizontalDragGestureRecognizer consumes the first arena-winning
+    // PointerMoveEvent in onStart without emitting onUpdate. Apply the
+    // already-recorded pointer coordinate immediately so single-move drags
+    // preview without waiting for a second move event.
+    final localDx = _lastPointerLocalDx;
+    if (localDx != null && maxWidth != null) {
+      final next = _valueFromLocalDx(localDx, maxWidth);
+      if (next != null) _change(next);
+    }
   }
 
   void _end(double value) {
     final next = _quantize(value);
     _change(next);
-    setState(() => _dragging = false);
-    widget.onChangeEnd?.call(next);
+    if (_dragging) {
+      setState(() => _dragging = false);
+      widget.onChangeEnd?.call(next);
+    }
+    _lastPointerLocalDx = null;
+  }
+
+  double? _valueFromLocalDx(double localDx, double maxWidth) {
+    final trackWidth = maxWidth - (_thumbRadius * 2);
+    if (trackWidth <= 0) return null;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final raw = ((localDx - _thumbRadius) / trackWidth).clamp(0.0, 1.0);
+    final normalized = isRtl ? 1.0 - raw : raw;
+    return _quantize(widget.min + normalized * (widget.max - widget.min));
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    _lastPointerLocalDx = event.localPosition.dx;
+  }
+
+  void _handlePointerMove(PointerMoveEvent event, double maxWidth) {
+    _lastPointerLocalDx = event.localPosition.dx;
+    if (!_dragging || widget.onChanged == null) return;
+    final next = _valueFromLocalDx(event.localPosition.dx, maxWidth);
+    if (next != null) _change(next);
+  }
+
+  void _handlePointerCancel(PointerCancelEvent _) {
+    // GlassSlider only calls onChangeEnd on drag end, not on drag cancel.
+    // Commit once when an active horizontal drag is cancelled (never on
+    // vertical scroll takeover, where _start/_dragging never activated).
+    if (_dragging) {
+      _end(_draft);
+    }
+    _lastPointerLocalDx = null;
+  }
+
+  void _handleTapUp(TapUpDetails details, double maxWidth) {
+    if (widget.onChanged == null) return;
+    final next = _valueFromLocalDx(details.localPosition.dx, maxWidth);
+    if (next == null) return;
+    _start(_draft);
+    _change(next);
+    _end(next);
   }
 
   void _adjust(double direction) {
@@ -183,6 +280,9 @@ class _AppGlassSliderState extends State<AppGlassSlider> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onChanged != null;
+    final highContrast = MediaQuery.highContrastOf(context);
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final scheme = Theme.of(context).colorScheme;
     final span = widget.max - widget.min;
     String percent(double value) =>
         '${(span > 0 ? (value - widget.min) / span * 100 : 0).round()}%';
@@ -201,39 +301,75 @@ class _AppGlassSliderState extends State<AppGlassSlider> {
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-              _adjust(1),
+              _adjust(isRtl ? -1 : 1),
           const SingleActivator(LogicalKeyboardKey.arrowUp): () => _adjust(1),
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-              _adjust(-1),
+              _adjust(isRtl ? 1 : -1),
           const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
               _adjust(-1),
         },
         child: Focus(
           canRequestFocus: enabled,
+          descendantsAreFocusable: false,
+          descendantsAreTraversable: false,
+          onFocusChange: (focused) {
+            if (_focused != focused) setState(() => _focused = focused);
+          },
           child: IgnorePointer(
             ignoring: !enabled,
             child: ExcludeSemantics(
               child: LayoutBuilder(
-                builder: (context, constraints) => easy.LiquidGlassSlider(
-                  value: _draft,
-                  horizontalDragOnly: true,
-                  minimumValue: widget.min,
-                  maximumValue: widget.max,
-                  onChanged: _change,
-                  onChangeStart: _start,
-                  onChangeEnd: _end,
-                  width: constraints.maxWidth,
-                  height: 52,
-                  minimumTouchHeight: 48,
-                  activeColor: enabled
-                      ? widget.activeColor
-                      : widget.activeColor.withValues(alpha: .4),
-                  inactiveColor: widget.inactiveColor,
-                  thumbColor: enabled
-                      ? widget.thumbColor
-                      : widget.thumbColor.withValues(alpha: .55),
-                  style: widget.style,
-                  reduceMotion: widget.reduceMotion,
+                builder: (context, constraints) => Listener(
+                  onPointerDown: _handlePointerDown,
+                  onPointerMove: (event) =>
+                      _handlePointerMove(event, constraints.maxWidth),
+                  onPointerCancel: _handlePointerCancel,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTapUp: enabled
+                        ? (details) =>
+                              _handleTapUp(details, constraints.maxWidth)
+                        : null,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        border: _focused
+                            ? Border.all(color: scheme.primary, width: 2)
+                            : null,
+                      ),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        child: Center(
+                          child: lgw.GlassAccessibilityScope(
+                            reduceMotion: widget.reduceMotion,
+                            reduceTransparency: highContrast,
+                            child: lgw.GlassSlider(
+                              value: _draft,
+                              min: widget.min,
+                              max: widget.max,
+                              divisions: widget.divisions,
+                              onChanged: enabled ? _change : null,
+                              onChangeStart: enabled
+                                  ? (v) => _start(v, constraints.maxWidth)
+                                  : null,
+                              onChangeEnd: enabled ? _end : null,
+                              activeColor: widget.activeColor,
+                              inactiveColor: widget.inactiveColor,
+                              thumbColor: widget.thumbColor,
+                              trackHeight: 6,
+                              thumbRadius: _thumbRadius,
+                              useOwnLayer: true,
+                              interactionBehavior: widget.reduceMotion
+                                  ? lgw.GlassInteractionBehavior.none
+                                  : lgw.GlassInteractionBehavior.full,
+                              settings: widget.settings,
+                              quality: widget.quality,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -250,80 +386,211 @@ class AppGlassSegments<T extends Object> extends StatelessWidget {
     required this.groupValue,
     required this.children,
     required this.onValueChanged,
-    required this.style,
-    required this.pillStyle,
     required this.foregroundColor,
+    required this.backgroundColor,
+    required this.indicatorColor,
+    required this.settings,
+    required this.indicatorSettings,
+    required this.reduceMotion,
+    this.quality = lgw.GlassQuality.premium,
     this.disabledChildren = const {},
   });
+
   final T? groupValue;
   final Map<T, Widget> children;
   final ValueChanged<T?> onValueChanged;
   final Set<T> disabledChildren;
-  final easy.LiquidGlassStyle style;
-  final easy.LiquidGlassSegmentedPillStyle pillStyle;
   final Color foregroundColor;
+  final Color backgroundColor;
+  final Color indicatorColor;
+  final lgw.LiquidGlassSettings settings;
+  final lgw.LiquidGlassSettings indicatorSettings;
+  final bool reduceMotion;
+  final lgw.GlassQuality quality;
+
+  String _extractLabel(BuildContext context, Widget child) {
+    if (child is AppText) return appText(context, child.data);
+    if (child is Text) return child.data ?? '';
+    return '';
+  }
+
+  lgw.GlassSegment _buildSegment(
+    BuildContext context,
+    T key,
+    Widget child,
+    bool enabled,
+  ) {
+    final label = _extractLabel(context, child);
+    final plainAppText =
+        child is AppText && child.key == null && child.style == null;
+    final plainText = child is Text && child.key == null && child.style == null;
+    if ((plainAppText || plainText) && label.isNotEmpty) {
+      return lgw.GlassSegment(
+        label: label,
+        semanticLabel: label,
+        enabled: enabled,
+      );
+    }
+    return lgw.GlassSegment(
+      icon: child,
+      semanticLabel: label.isNotEmpty ? label : null,
+      enabled: enabled,
+    );
+  }
+
+  static final _heightCache = <(String, int, double, double, String?, double?), ({double height, bool overflow})>{};
+
+  static ({double height, bool overflow}) _measureLayout({
+    required List<String> labels,
+    required TextStyle textStyle,
+    required double cellWidth,
+    required TextScaler textScaler,
+    required TextDirection textDirection,
+  }) {
+    final key = (
+      labels.join('\u0000'),
+      cellWidth.round(),
+      textScaler.scale(14),
+      textStyle.fontSize ?? 14.0,
+      textStyle.fontFamily,
+      textStyle.height,
+    );
+    final cached = _heightCache.remove(key);
+    if (cached != null) {
+      _heightCache[key] = cached;
+      return cached;
+    }
+    var height = 46.0;
+    final availableLabelWidth = math.max(12.0, cellWidth - 16.0);
+    for (final label in labels) {
+      if (label.isEmpty) continue;
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: textStyle),
+        textScaler: textScaler,
+        textDirection: textDirection,
+        maxLines: 2,
+      )..layout(maxWidth: availableLabelWidth);
+      height = math.max(height, painter.height + 20.0);
+      painter.dispose();
+    }
+    final result = (height: height, overflow: false);
+    _heightCache[key] = result;
+    if (_heightCache.length > 32) {
+      _heightCache.remove(_heightCache.keys.first);
+    }
+    return result;
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final keys = children.keys.toList();
+      final highContrast = MediaQuery.highContrastOf(context);
       final labels = [
-        for (final child in children.values)
-          child is Text ? child.data ?? '' : '',
+        for (final child in children.values) _extractLabel(context, child),
       ];
-      final textOnly = children.values.every((child) => child is Text);
       final textStyle = DefaultTextStyle.of(
         context,
       ).style.copyWith(fontSize: 14, height: 1.4, color: foregroundColor);
-      // Reserve the package pill's complete bulge, including two-item selectors.
-      final growth = pillStyle.growHeight;
-      final gutter = math
-          .max(
-            4.0,
-            (growth * (constraints.maxWidth - 8) / (2 * keys.length * 40) - 4) /
-                (1 + growth / (keys.length * 40)),
-          )
-          .ceilToDouble();
-      final width = math.max(1.0, constraints.maxWidth - gutter * 2);
-      final cellWidth = math.max(1.0, (width - 8) / keys.length);
-      var height = 48.0;
-      for (final label in labels) {
-        final painter = TextPainter(
-          text: TextSpan(text: label, style: textStyle),
-          textScaler: MediaQuery.textScalerOf(context),
-          textDirection: Directionality.of(context),
-        )..layout(maxWidth: cellWidth);
-        height = math.max(height, painter.height + 12);
-        painter.dispose();
+      final width = math.max(1.0, constraints.maxWidth - 8.0);
+      final cellWidth = math.max(1.0, (width - 8.0) / math.max(1, keys.length));
+      final measured = _measureLayout(
+        labels: labels,
+        textStyle: textStyle,
+        cellWidth: cellWidth,
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: Directionality.of(context),
+      );
+      final height = measured.height;
+      final segments = [
+        for (final key in keys)
+          _buildSegment(
+            context,
+            key,
+            children[key]!,
+            !disabledChildren.contains(key),
+          ),
+      ];
+      final selectedIndex = math.max(
+        0,
+        keys.indexWhere((key) => key == groupValue),
+      );
+      void handleSelect(int index) {
+        if (index < 0 || index >= keys.length) return;
+        final chosen = keys[index];
+        if (!disabledChildren.contains(chosen)) {
+          onValueChanged(chosen);
+        }
       }
+
+      final selectedStyle = textStyle.copyWith(
+        color: foregroundColor,
+        fontWeight: FontWeight.w600,
+      );
+      final unselectedStyle = textStyle.copyWith(
+        color: foregroundColor.withValues(alpha: .72),
+        fontWeight: FontWeight.w500,
+      );
+
+      final reduced = reduceMotion || MediaQuery.disableAnimationsOf(context);
+      final jelly = reduced ? lgw.IndicatorJellyPhysics.disabled : null;
+      final interaction = reduced
+          ? lgw.GlassInteractionBehavior.none
+          : lgw.GlassInteractionBehavior.full;
+      final useScrollable = keys.length < 2 || keys.length > 6;
+
+      final Widget control = !useScrollable
+          ? lgw.GlassSegmentedControl(
+              segments: segments,
+              selectedIndex: selectedIndex,
+              onSegmentSelected: handleSelect,
+              height: height,
+              padding: const EdgeInsets.all(3),
+              backgroundColor: backgroundColor,
+              indicatorColor: indicatorColor,
+              indicatorJelly: jelly,
+              interactionBehavior: interaction,
+              selectedTextStyle: selectedStyle,
+              unselectedTextStyle: unselectedStyle,
+              selectedIconColor: foregroundColor,
+              unselectedIconColor: foregroundColor.withValues(alpha: .72),
+              settings: settings,
+              indicatorSettings: indicatorSettings,
+              indicatorExpansion: const EdgeInsets.symmetric(
+                horizontal: 6,
+                vertical: 4,
+              ),
+              useOwnLayer: true,
+              quality: quality,
+            )
+          : lgw.GlassSegmentedControl.scrollable(
+              segments: segments,
+              selectedIndex: selectedIndex,
+              onSegmentSelected: handleSelect,
+              height: height,
+              padding: const EdgeInsets.all(3),
+              backgroundColor: backgroundColor,
+              indicatorColor: indicatorColor,
+              selectedTextStyle: selectedStyle,
+              unselectedTextStyle: unselectedStyle,
+              selectedIconColor: foregroundColor,
+              unselectedIconColor: foregroundColor.withValues(alpha: .72),
+              settings: settings,
+              indicatorSettings: indicatorSettings,
+              indicatorExpansion: const EdgeInsets.symmetric(
+                horizontal: 6,
+                vertical: 4,
+              ),
+              useOwnLayer: true,
+              quality: quality,
+            );
+
       return Padding(
-        padding: EdgeInsets.symmetric(horizontal: gutter, vertical: 4),
-        child: easy.LiquidGlassSegmented(
-          segments: labels,
-          selectedIndex: math.max(
-            0,
-            keys.indexWhere((key) => key == groupValue),
-          ),
-          disabledIndices: {
-            for (var index = 0; index < keys.length; index++)
-              if (disabledChildren.contains(keys[index])) index,
-          },
-          onChanged: (index) {
-            if (!disabledChildren.contains(keys[index])) {
-              onValueChanged(keys[index]);
-            }
-          },
-          width: width,
-          height: height,
-          style: style,
-          pillStyle: pillStyle,
-          labelStyle: easy.LiquidGlassSegmentedLabelStyle(
-            selectedColor: foregroundColor,
-            unselectedColor: foregroundColor.withValues(alpha: .72),
-            fontSize: 14,
-          ),
-          segmentBuilder: textOnly
-              ? null
-              : (context, index, selected, color) => children[keys[index]]!,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: lgw.GlassAccessibilityScope(
+          reduceMotion: reduced,
+          reduceTransparency: highContrast,
+          child: control,
         ),
       );
     },

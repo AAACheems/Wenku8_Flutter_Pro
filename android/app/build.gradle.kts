@@ -34,12 +34,12 @@ android {
     }
 
     defaultConfig {
-        applicationId = "org.mewx.wenku8_flutter"
+        applicationId = "org.mewx.wenku8_flutter.re"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        manifestPlaceholders["wenkuAppLabel"] = "轻小说文库"
+        manifestPlaceholders["wenkuAppLabel"] = "轻小说文库 Pro"
         testInstrumentationRunner = "org.mewx.wenku8_flutter.SessionFixtureInstrumentation"
         if (catalogProbe) testInstrumentationRunner = "org.mewx.wenku8_flutter.CatalogReadInstrumentation"
         // AGP otherwise builds upstream desktop utilities too, including the

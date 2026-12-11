@@ -1,16 +1,17 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_easy/liquid_glass_easy.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:wenku8_flutter/easy_glass.dart';
 
 void main({bool native = false}) {
   TestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
-    'edge input batching preserves live Gaussian pixels and independent feather masks',
+    'edge input batching preserves live blur pixels and independent feather masks',
     (tester) async {
       if (native) expect(ui.ImageFilter.isShaderFilterSupported, isTrue);
       final key = GlobalKey();
@@ -31,7 +32,7 @@ void main({bool native = false}) {
                   child: SizedBox(
                     width: 330,
                     height: height,
-                    child: LiquidGlassScrollEdgeGroup(
+                    child: EasyScrollEdgeGroup(
                       enabled: shared,
                       child: Opacity(
                         opacity: opacity,
@@ -42,7 +43,7 @@ void main({bool native = false}) {
                                 painter: EdgeInputPattern(shift),
                               ),
                             ),
-                            const Positioned(
+                            Positioned(
                               left: 0,
                               right: 0,
                               top: 0,
@@ -51,10 +52,10 @@ void main({bool native = false}) {
                                 blur: 8,
                                 plateau: 30,
                                 fromBottom: false,
-                                child: SizedBox.expand(),
+                                child: const SizedBox.expand(),
                               ),
                             ),
-                            const Positioned(
+                            Positioned(
                               left: 0,
                               right: 0,
                               bottom: 0,
@@ -63,7 +64,7 @@ void main({bool native = false}) {
                                 blur: 1.28,
                                 plateau: 20,
                                 fromBottom: true,
-                                child: SizedBox.expand(),
+                                child: const SizedBox.expand(),
                               ),
                             ),
                           ],
@@ -77,18 +78,20 @@ void main({bool native = false}) {
           ),
         );
         await tester.pumpAndSettle();
-        final planes = find.byWidgetPredicate(
-          (w) => w.runtimeType.toString() == 'LiquidGlassEdgeBackdrop',
-        );
+        final planes = find.byType(lgw.ProgressiveBlur);
         expect(planes, findsNWidgets(2));
-        final expectedShared = shared && height == 600 && opacity == 1;
-        final keys = <Object?>[];
-        for (final element in planes.evaluate()) {
-          final dynamic render = element.renderObject!;
-          expect(render.debugSharesEdgeInput, expectedShared);
-          keys.add(render.debugEdgeInputKey);
+        final expectedShared = shared && opacity == 1;
+        final keys = <BackdropKey?>[
+          for (final widget in tester.widgetList<lgw.ProgressiveBlur>(planes))
+            widget.backdropKey,
+        ];
+        if (expectedShared) {
+          expect(keys[0], isNotNull);
+          expect(keys[0], same(keys[1]));
+        } else {
+          expect(keys[0], isNull);
+          expect(keys[1], isNull);
         }
-        if (expectedShared) expect(keys[0], same(keys[1]));
         expect(find.byType(ShaderMask), findsNothing);
         final image =
             (key.currentContext!.findRenderObject() as RenderRepaintBoundary)
