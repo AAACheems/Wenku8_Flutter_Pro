@@ -31,21 +31,59 @@ class OfflineBookStatus extends StatelessWidget {
           : novel.chapters
                 .where((chapter) => saved.chapterBytes.containsKey(chapter.id))
                 .length;
-      return AppText(
-        job?.active == true ||
-                job?.phase == DownloadPhase.failed ||
-                job?.phase == DownloadPhase.cancelled
-            ? job!.label
-            : novel.chapters.isEmpty
-            ? '暂无章节缓存'
-            : '${localDirectory ? '本地目录 · ' : ''}缓存 $count / ${novel.chapters.length} 章',
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-          fontSize: 12,
-          height: 1.5,
-        ),
+      final total = novel.chapters.length;
+      final active = job?.active == true;
+      final ratio = total <= 0
+          ? 0.0
+          : (count / total).clamp(0.0, 1.0);
+      final scheme = Theme.of(context).colorScheme;
+      final accent = ArchiveDesign.accentColor(scheme.brightness);
+      final label = active ||
+              job?.phase == DownloadPhase.failed ||
+              job?.phase == DownloadPhase.cancelled
+          ? job!.label
+          : total == 0
+          ? '暂无章节缓存'
+          : '${localDirectory ? '本地目录 · ' : ''}缓存 $count / $total 章';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AppText(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: active ? accent : scheme.onSurfaceVariant,
+              fontSize: 12,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+              height: 1.5,
+            ),
+          ),
+          if (total > 0 && (active || count > 0)) ...[
+            const SizedBox(height: 5),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: SizedBox(
+                height: 2.5,
+                width: 112,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ColoredBox(
+                      color: scheme.onSurface.withValues(alpha: .08),
+                    ),
+                    FractionallySizedBox(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: active ? ratio.clamp(.06, 1.0) : ratio,
+                      child: ColoredBox(color: accent),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
       );
     },
   );
@@ -112,6 +150,7 @@ class OfflineBookMenu extends StatelessWidget {
           if (repository.cache.book(novel.id) != null)
             GlassMenuItem(
               order: 3,
+              destructive: true,
               label: '清除这本缓存',
               onPressed: () => Navigator.pop(menu, _BookAction.remove),
             ),
@@ -168,6 +207,7 @@ Future<bool> _confirmClear(
         mainAxisSize: MainAxisSize.min,
         children: [
           GlassMenuItem(
+            destructive: true,
             label: label,
             onPressed: () => Navigator.pop(menu, true),
           ),
@@ -189,10 +229,15 @@ class OfflineCachePage extends StatefulWidget {
     super.key,
     required this.repository,
     required this.onOpen,
+    this.onOpenWithCover,
+    this.iconHeroTag,
     this.reduceMotion = false,
   });
   final OfflineNovelRepository repository;
   final void Function(BuildContext context, Novel novel) onOpen;
+  final void Function(BuildContext context, Novel novel, Object coverHeroTag)?
+  onOpenWithCover;
+  final Object? iconHeroTag;
   final bool reduceMotion;
 
   @override
@@ -212,19 +257,35 @@ class _OfflineCachePageState extends State<OfflineCachePage> {
             label: '返回',
             onPressed: () => Navigator.pop(context),
           ),
-          title: const ArchiveRouteTitle(
+          title: ArchiveRouteTitle(
             title: '离线缓存',
             code: 'ARCHIVE / LOCAL STORAGE',
+            leadingBadge: SharedElementHero.iconBadge(
+              context,
+              icon: CupertinoIcons.cloud_download,
+              tag: widget.iconHeroTag,
+            ),
           ),
           actions: [
-            GlassMenuAnchor(
-              child: Builder(
-                builder: (anchor) => GlassIconButton(
-                  icon: CupertinoIcons.trash,
-                  label: '清空缓存',
-                  onPressed: () => _clear(anchor),
-                ),
-              ),
+            AnimatedBuilder(
+              animation: widget.repository,
+              builder: (context, _) {
+                final hasContent =
+                    widget.repository.cache.books.isNotEmpty ||
+                    widget.repository.jobs.isNotEmpty;
+                return GlassMenuAnchor(
+                  child: Builder(
+                    builder: (anchor) => GlassIconButton(
+                      icon: CupertinoIcons.trash,
+                      tone: hasContent
+                          ? GlassButtonTone.destructive
+                          : GlassButtonTone.neutral,
+                      label: '清空缓存',
+                      onPressed: hasContent ? () => _clear(anchor) : null,
+                    ),
+                  ),
+                );
+              },
             ),
           ],
         ),
@@ -300,6 +361,7 @@ class _OfflineCachePageState extends State<OfflineCachePage> {
                     final novel = index <= books.length
                         ? books[index - 1].novel
                         : pending[index - books.length - 1].novel;
+                    final coverTag = CoverHeroTag(this, novel.id);
                     return LoadedContentItem(
                       key: ValueKey('offline-book-${novel.id}'),
                       index: index,
@@ -308,9 +370,26 @@ class _OfflineCachePageState extends State<OfflineCachePage> {
                         child: ContentPanel(
                           onTap: novel.chapters.isEmpty
                               ? null
-                              : () => widget.onOpen(context, novel),
+                              : () {
+                                  if (widget.onOpenWithCover != null) {
+                                    widget.onOpenWithCover!(
+                                      context,
+                                      novel,
+                                      coverTag,
+                                    );
+                                  } else {
+                                    widget.onOpen(context, novel);
+                                  }
+                                },
                           child: Row(
                             children: [
+                              NovelCover(
+                                novel,
+                                width: 44,
+                                height: 62,
+                                heroTag: coverTag,
+                              ),
+                              const SizedBox(width: 14),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -112,6 +114,7 @@ class CloudLibraryPage extends StatelessWidget {
                     const SizedBox(height: 10),
                     GlassPillButton(
                       key: ValueKey('cloud-browse-${kind.name}'),
+                      tone: GlassButtonTone.primary,
                       icon: CupertinoIcons.folder_open,
                       label: '浏览书籍',
                       onPressed: () => _browse(context, config),
@@ -124,9 +127,20 @@ class CloudLibraryPage extends StatelessWidget {
                           child: const AppText('修改连接'),
                         ),
                         GlassTextButton(
+                          tone: GlassButtonTone.destructive,
                           onPressed: () async {
+                            final confirmed = await confirmNovelAction(
+                              context,
+                              title: '移除网盘连接？',
+                              message: '将清除保存的账号与地址配置，已导入本机的书籍不受影响。',
+                              confirmLabel: '移除连接',
+                            );
+                            if (!confirmed || !context.mounted) return;
                             try {
                               await settings.save(kind, null);
+                              if (context.mounted) {
+                                showNovelFeedback(context, '已移除网盘连接');
+                              }
                             } catch (e) {
                               if (context.mounted) {
                                 showNovelFeedback(
@@ -143,6 +157,7 @@ class CloudLibraryPage extends StatelessWidget {
                   ] else
                     GlassPillButton(
                       key: ValueKey('cloud-add-${kind.name}'),
+                      tone: GlassButtonTone.primary,
                       icon: CupertinoIcons.plus,
                       label: kind == CloudSourceKind.webdav
                           ? '添加 WebDAV 连接'
@@ -177,6 +192,11 @@ class _CloudConnectionPageState extends State<CloudConnectionPage> {
       _user = TextEditingController(),
       _password = TextEditingController(),
       _cookie = TextEditingController();
+  final _addressFocus = FocusNode(),
+      _userFocus = FocusNode(),
+      _passwordFocus = FocusNode(),
+      _cookieFocus = FocusNode();
+  final _revealed = <String>{};
   bool _http = false, _busy = false;
   String? _error;
   CloudBookClient? _testing;
@@ -189,6 +209,18 @@ class _CloudConnectionPageState extends State<CloudConnectionPage> {
     _password.text = config?.password ?? '';
     _cookie.text = config?.cookie ?? '';
     _http = config?.allowHttp ?? false;
+    for (final focus in [
+      _addressFocus,
+      _userFocus,
+      _passwordFocus,
+      _cookieFocus,
+    ]) {
+      focus.addListener(_focusChanged);
+    }
+  }
+
+  void _focusChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -196,6 +228,16 @@ class _CloudConnectionPageState extends State<CloudConnectionPage> {
     _testing?.close();
     for (final c in [_address, _user, _password, _cookie]) {
       c.dispose();
+    }
+    for (final f in [
+      _addressFocus,
+      _userFocus,
+      _passwordFocus,
+      _cookieFocus,
+    ]) {
+      f
+        ..removeListener(_focusChanged)
+        ..dispose();
     }
     super.dispose();
   }
@@ -234,111 +276,203 @@ class _CloudConnectionPageState extends State<CloudConnectionPage> {
   Widget _field(
     String label,
     TextEditingController controller, {
+    required FocusNode focusNode,
+    FocusNode? nextFocus,
     String? hint,
     bool secret = false,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 20),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AppText(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 9),
-        CupertinoTextField(
-          key: ValueKey('cloud-field-$label'),
-          controller: controller,
-          enabled: !_busy,
-          placeholder: hint,
-          obscureText: secret,
-          autocorrect: false,
-          enableSuggestions: false,
-          keyboardType: label.contains('地址')
-              ? TextInputType.url
-              : TextInputType.text,
-          style: TextStyle(
-            fontSize: 14,
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
-          padding: const EdgeInsets.all(15),
-          decoration: BoxDecoration(
-            color: Theme.of(
-              context,
-            ).colorScheme.onSurface.withValues(alpha: .045),
-            borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
-          ),
-        ),
-      ],
-    ),
-  );
-  @override
-  Widget build(BuildContext context) => _CloudScaffold(
-    title: widget.kind == CloudSourceKind.webdav ? '连接 WebDAV' : '连接夸克网盘',
-    code: 'LOCAL / CONNECTION',
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (widget.kind == CloudSourceKind.webdav) ...[
-          const AppText(
-            'OpenList 地址一般以 /dav/ 结尾。账号需要 WebDAV 读取权限。',
-            style: TextStyle(height: 1.65),
-          ),
-          const SizedBox(height: 24),
-          _field('WebDAV 地址', _address, hint: 'https://你的域名/dav/'),
-          _field('用户名', _user),
-          _field('密码', _password, secret: true),
-          Row(
-            children: [
-              const Expanded(child: AppText('允许 HTTP 连接')),
-              AppControls.toggle(
-                context,
-                value: _http,
-                onChanged: _busy ? null : (v) => setState(() => _http = v),
-              ),
-            ],
-          ),
-          AnimatedOptionSection(
-            expanded: _http,
-            child: const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: AppText(
-                'HTTP 不加密传输账号和书籍，仅在可信局域网中使用。',
-                style: TextStyle(height: 1.6),
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final focused = focusNode.hasFocus;
+    final obscured = secret && !_revealed.contains(label);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppText(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 9),
+          CupertinoTextField(
+            key: ValueKey('cloud-field-$label'),
+            controller: controller,
+            focusNode: focusNode,
+            enabled: !_busy,
+            placeholder: hint,
+            obscureText: obscured,
+            autocorrect: false,
+            enableSuggestions: false,
+            keyboardType: label.contains('地址')
+                ? TextInputType.url
+                : TextInputType.text,
+            textInputAction: nextFocus != null
+                ? TextInputAction.next
+                : TextInputAction.done,
+            onSubmitted: (_) {
+              if (nextFocus != null) {
+                nextFocus.requestFocus();
+              } else {
+                FocusScope.of(context).unfocus();
+              }
+            },
+            style: TextStyle(fontSize: 14, color: scheme.onSurface),
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: scheme.onSurface.withValues(alpha: .045),
+              borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+              border: Border.all(
+                color: focused
+                    ? ArchiveDesign.accentColor(scheme.brightness)
+                    : scheme.outlineVariant.withValues(alpha: .72),
+                width: focused ? 1.3 : 1.0,
               ),
             ),
-          ),
-        ] else ...[
-          const AppText(
-            '在电脑登录 pan.quark.cn，打开开发者工具的「网络」，复制网盘请求中的 Cookie 请求头。只填写 Cookie 的值。',
-            style: TextStyle(height: 1.7),
-          ),
-          const SizedBox(height: 24),
-          _field('Cookie', _cookie, hint: '__pus=…; __puus=…', secret: true),
-          const AppText(
-            '登录凭据仅加密保存在这台设备。导入只读取文件，不移动或删除网盘内容。',
-            style: TextStyle(height: 1.65),
+            suffix: secret
+                ? Semantics(
+                    button: true,
+                    label: obscured ? '显示$label' : '隐藏$label',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _busy
+                          ? null
+                          : () => setState(() {
+                              if (obscured) {
+                                _revealed.add(label);
+                              } else {
+                                _revealed.remove(label);
+                              }
+                            }),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        child: Icon(
+                          obscured
+                              ? CupertinoIcons.eye
+                              : CupertinoIcons.eye_slash,
+                          size: 18,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  )
+                : null,
           ),
         ],
-        const SizedBox(height: 20),
-        if (_busy) const BookRowSkeleton(label: '正在检查目录读取权限'),
-        if (_error != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: AppText(
-              _error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope<void>(
+    canPop: !_busy,
+    child: _CloudScaffold(
+      title: widget.kind == CloudSourceKind.webdav ? '连接 WebDAV' : '连接夸克网盘',
+      code: 'LOCAL / CONNECTION',
+      onBack: _busy ? null : () => Navigator.maybePop(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.kind == CloudSourceKind.webdav) ...[
+            const AppText(
+              'OpenList 地址一般以 /dav/ 结尾。账号需要 WebDAV 读取权限。',
+              style: TextStyle(height: 1.65),
             ),
+            const SizedBox(height: 24),
+            _field(
+              'WebDAV 地址',
+              _address,
+              focusNode: _addressFocus,
+              nextFocus: _userFocus,
+              hint: 'https://你的域名/dav/',
+            ),
+            _field(
+              '用户名',
+              _user,
+              focusNode: _userFocus,
+              nextFocus: _passwordFocus,
+            ),
+            _field(
+              '密码',
+              _password,
+              focusNode: _passwordFocus,
+              secret: true,
+            ),
+            MergeSemantics(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _busy ? null : () => setState(() => _http = !_http),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Row(
+                    children: [
+                      const Expanded(child: AppText('允许 HTTP 连接')),
+                      AppControls.toggle(
+                        context,
+                        value: _http,
+                        onChanged: _busy
+                            ? null
+                            : (v) => setState(() => _http = v),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            AnimatedOptionSection(
+              expanded: _http,
+              child: const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: AppText(
+                  'HTTP 不加密传输账号和书籍，仅在可信局域网中使用。',
+                  style: TextStyle(height: 1.6),
+                ),
+              ),
+            ),
+          ] else ...[
+            const AppText(
+              '在电脑登录 pan.quark.cn，打开开发者工具的「网络」，复制网盘请求中的 Cookie 请求头。只填写 Cookie 的值。',
+              style: TextStyle(height: 1.7),
+            ),
+            const SizedBox(height: 24),
+            _field(
+              'Cookie',
+              _cookie,
+              focusNode: _cookieFocus,
+              hint: '__pus=…; __puus=…',
+              secret: true,
+            ),
+            const AppText(
+              '登录凭据仅加密保存在这台设备。导入只读取文件，不移动或删除网盘内容。',
+              style: TextStyle(height: 1.65),
+            ),
+          ],
+          const SizedBox(height: 20),
+          if (_busy) const BookRowSkeleton(label: '正在检查目录读取权限'),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Semantics(
+                liveRegion: true,
+                child: AppText(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            ),
+          GlassPillButton(
+            key: const ValueKey('cloud-connect'),
+            tone: GlassButtonTone.primary,
+            icon: CupertinoIcons.link,
+            label: _busy ? '正在连接' : '连接并浏览',
+            onPressed: _busy ? null : _connect,
           ),
-        GlassPillButton(
-          key: const ValueKey('cloud-connect'),
-          icon: CupertinoIcons.link,
-          label: _busy ? '正在连接' : '连接并浏览',
-          onPressed: _busy ? null : _connect,
-        ),
-        if (_busy)
-          GlassTextButton(
-            onPressed: () => _testing?.cancel(),
-            child: const AppText('取消连接'),
-          ),
-      ],
+          if (_busy)
+            GlassTextButton(
+              onPressed: () => _testing?.cancel(),
+              child: const AppText('取消连接'),
+            ),
+        ],
+      ),
     ),
   );
 }
@@ -524,7 +658,7 @@ class _CloudBookBrowserState extends State<CloudBookBrowser> {
       }
     } finally {
       if (work != null &&
-          work.path.split('/').last.startsWith('batch-') &&
+          work.path.split(RegExp(r'[/\\]')).last.startsWith('batch-') &&
           await work.exists()) {
         await work.delete(recursive: true);
       }
@@ -555,107 +689,114 @@ class _CloudBookBrowserState extends State<CloudBookBrowser> {
       onBack: _folders.length > 1 ? _up : null,
       sliverBody: LoadedContentSequence(
         generation: _folders.last.id,
-        child: CustomScrollView(
-          slivers: [
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                24,
-                MediaQuery.paddingOf(context).top +
-                    FrostedHeader.toolbarHeight +
-                    20,
-                24,
-                0,
-              ),
-              sliver: SliverToBoxAdapter(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: AppText(
-                            _folders.last.name,
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w600,
-                            ),
+        child: Column(
+          children: [
+            Expanded(
+              child: CustomScrollView(
+                slivers: [
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      math.max(24, MediaQuery.paddingOf(context).left + 16),
+                      MediaQuery.paddingOf(context).top +
+                          FrostedHeader.toolbarHeight +
+                          20,
+                      math.max(24, MediaQuery.paddingOf(context).right + 16),
+                      0,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: AppText(
+                                  _folders.last.name,
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              GlassIconButton(
+                                icon: CupertinoIcons.refresh,
+                                label: '刷新网盘目录',
+                                onPressed: _loading || _importing
+                                    ? null
+                                    : () => _load(),
+                              ),
+                            ],
                           ),
-                        ),
-                        GlassIconButton(
-                          icon: CupertinoIcons.refresh,
-                          label: '刷新网盘目录',
-                          onPressed: _loading || _importing
-                              ? null
-                              : () => _load(),
-                        ),
-                      ],
+                          const SizedBox(height: 10),
+                          const AppText(
+                            '支持电子书与常见文档，可勾选批量导入；ZIP 内的分卷会一起识别。',
+                            style: TextStyle(height: 1.65),
+                          ),
+                          const SizedBox(height: 16),
+                          if (_importing) ...[
+                            AppText(
+                              '正在导入 · $_current',
+                              style: const TextStyle(height: 1.6),
+                            ),
+                            const SizedBox(height: 8),
+                            AppText(
+                              _committing
+                                  ? '正在解析目录与插图'
+                                  : '${(_received / 1024).round()} KB${_total == null ? '' : ' / ${(_total! / 1024).round()} KB'}',
+                            ),
+                            GlassTextButton(
+                              onPressed: _committing
+                                  ? null
+                                  : () {
+                                      _cancelled = true;
+                                      _client.cancel();
+                                    },
+                              child: const AppText('取消导入'),
+                            ),
+                          ],
+                          if (_error != null) ...[
+                            Semantics(
+                              liveRegion: true,
+                              child: AppText(
+                                _error!,
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                  height: 1.6,
+                                ),
+                              ),
+                            ),
+                            GlassTextButton(
+                              onPressed: _loading || _importing
+                                  ? null
+                                  : () => _load(),
+                              child: const AppText('刷新目录'),
+                            ),
+                          ],
+                          if (_loading && _entries.isEmpty)
+                            const BookRowSkeleton(label: '正在读取网盘目录'),
+                          if (!_loading && _error == null && _entries.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 32),
+                              child: AppText(
+                                '这个目录没有可导入的书籍。',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 10),
-                    const AppText(
-                      '支持电子书与常见文档，可勾选批量导入；ZIP 内的分卷会一起识别。',
-                      style: TextStyle(height: 1.65),
+                  ),
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: math.max(
+                        24,
+                        math.max(
+                          MediaQuery.paddingOf(context).left,
+                          MediaQuery.paddingOf(context).right,
+                        ) + 16,
+                      ),
                     ),
-                    const SizedBox(height: 16),
-                    if (_importing) ...[
-                      AppText(
-                        '正在导入 · $_current',
-                        style: const TextStyle(height: 1.6),
-                      ),
-                      const SizedBox(height: 8),
-                      AppText(
-                        _committing
-                            ? '正在解析目录与插图'
-                            : '${(_received / 1024).round()} KB${_total == null ? '' : ' / ${(_total! / 1024).round()} KB'}',
-                      ),
-                      GlassTextButton(
-                        onPressed: _committing
-                            ? null
-                            : () {
-                                _cancelled = true;
-                                _client.cancel();
-                              },
-                        child: const AppText('取消导入'),
-                      ),
-                    ] else if (_selected.isNotEmpty) ...[
-                      GlassPillButton(
-                        icon: CupertinoIcons.arrow_down_doc,
-                        label: '导入选中的 ${_selected.length} 本',
-                        onPressed: () => _import(_selected.values.toList()),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_error != null) ...[
-                      AppText(
-                        _error!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                          height: 1.6,
-                        ),
-                      ),
-                      GlassTextButton(
-                        onPressed: _loading || _importing
-                            ? null
-                            : () => _load(),
-                        child: const AppText('刷新目录'),
-                      ),
-                    ],
-                    if (_loading && _entries.isEmpty)
-                      const BookRowSkeleton(label: '正在读取网盘目录'),
-                    if (!_loading && _error == null && _entries.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 32),
-                        child: AppText(
-                          '这个目录没有可导入的书籍。',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              sliver: SliverList.builder(
+                    sliver: SliverList.builder(
                 itemCount: _entries.length,
                 itemBuilder: (context, index) {
                   final entry = _entries[index];
@@ -761,6 +902,24 @@ class _CloudBookBrowserState extends State<CloudBookBrowser> {
                 ),
               ),
             ),
+                ],
+              ),
+            ),
+            if (!_importing && _selected.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  math.max(24, MediaQuery.paddingOf(context).left + 16),
+                  10,
+                  math.max(24, MediaQuery.paddingOf(context).right + 16),
+                  MediaQuery.paddingOf(context).bottom + 14,
+                ),
+                child: GlassPillButton(
+                  tone: GlassButtonTone.primary,
+                  icon: CupertinoIcons.arrow_down_doc,
+                  label: '导入选中的 ${_selected.length} 本',
+                  onPressed: () => _import(_selected.values.toList()),
+                ),
+              ),
           ],
         ),
       ),
@@ -794,15 +953,21 @@ class _CloudScaffold extends StatelessWidget {
         body:
             sliverBody ??
             SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: EdgeInsets.fromLTRB(
-                24,
+                math.max(24, MediaQuery.paddingOf(context).left + 16),
                 MediaQuery.paddingOf(context).top +
                     FrostedHeader.toolbarHeight +
                     20,
-                24,
+                math.max(24, MediaQuery.paddingOf(context).right + 16),
                 MediaQuery.paddingOf(context).bottom + 32,
               ),
-              child: child,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: child ?? const SizedBox.shrink(),
+                ),
+              ),
             ),
       ),
     ),

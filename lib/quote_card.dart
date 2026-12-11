@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show Brightness, Colors, Theme;
 import 'package:flutter/services.dart';
 
 import 'app_interactions.dart';
@@ -39,7 +40,7 @@ class QuoteCardLayout {
       ? const Color(0xff303630)
       : const Color(0xfff1eee6);
   Color get muted => style == QuoteCardStyle.paper
-      ? const Color(0xff757c72)
+      ? const Color(0xff62695f)
       : const Color(0xffa6aea8);
 
   static List<QuoteCardLayout> prepare(
@@ -50,7 +51,7 @@ class QuoteCardLayout {
         ? const Color(0xff303630)
         : const Color(0xfff1eee6);
     final muted = style == QuoteCardStyle.paper
-        ? const Color(0xff757c72)
+        ? const Color(0xff62695f)
         : const Color(0xffa6aea8);
     TextPainter text(
       String value,
@@ -245,8 +246,9 @@ class QuoteCardLayout {
 }
 
 class QuoteCardPage extends StatefulWidget {
-  const QuoteCardPage({super.key, required this.data});
+  const QuoteCardPage({super.key, required this.data, this.heroTag});
   final QuoteCardData data;
+  final Object? heroTag;
   @override
   State<QuoteCardPage> createState() => _QuoteCardPageState();
 }
@@ -282,7 +284,12 @@ class _QuoteCardPageState extends State<QuoteCardPage> {
       }
       setState(() => _icon = frame.image);
     } catch (_) {
-      if (mounted) setState(() => _error = '图标读取失败，请重新打开分享卡片');
+      if (mounted) {
+        setState(() {
+          _watermark = false;
+          _error = '图标读取失败，已关闭水印以便导出';
+        });
+      }
     }
   }
 
@@ -357,15 +364,51 @@ class _QuoteCardPageState extends State<QuoteCardPage> {
                 child: Center(
                   child: AspectRatio(
                     aspectRatio: QuoteCardLayout.width / _cards[_page].height,
-                    child: RepaintBoundary(
-                      child: CustomPaint(
-                        key: const ValueKey('quote-card-preview'),
-                        painter: _QuotePainter(
-                          _cards[_page],
-                          _icon,
-                          _watermark,
-                          _page,
-                          _cards.length,
+                    child: Semantics(
+                      label:
+                          '摘录预览：${widget.data.book}，${widget.data.text.trim()}',
+                      image: true,
+                      child: SharedElementHero(
+                        tag: widget.heroTag,
+                        borderRadius: BorderRadius.circular(14),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? const Color(0x18FFFFFF)
+                                  : Theme.of(context)
+                                        .colorScheme
+                                        .outlineVariant
+                                        .withValues(alpha: .72),
+                              width: .85,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(
+                                  alpha: Theme.of(context).brightness ==
+                                          Brightness.dark
+                                      ? .28
+                                      : .08,
+                                ),
+                                blurRadius: 18,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: RepaintBoundary(
+                            child: CustomPaint(
+                              key: const ValueKey('quote-card-preview'),
+                              painter: _QuotePainter(
+                                _cards[_page],
+                                _icon,
+                                _watermark,
+                                _page,
+                                _cards.length,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -379,11 +422,16 @@ class _QuoteCardPageState extends State<QuoteCardPage> {
               alignment: WrapAlignment.center,
               children: [
                 for (final style in QuoteCardStyle.values)
-                  GlassTextButton(
-                    key: ValueKey('quote-style-${style.name}'),
-                    onPressed: _busy ? null : () => _changeStyle(style),
-                    child: AppText(
-                      '${_style == style ? '✓  ' : ''}${style == QuoteCardStyle.paper ? '雾白' : '夜读'}',
+                  Semantics(
+                    inMutuallyExclusiveGroup: true,
+                    selected: _style == style,
+                    child: GlassTextButton(
+                      key: ValueKey('quote-style-${style.name}'),
+                      selected: _style == style,
+                      onPressed: _busy ? null : () => _changeStyle(style),
+                      child: AppText(
+                        style == QuoteCardStyle.paper ? '雾白' : '夜读',
+                      ),
                     ),
                   ),
               ],
@@ -399,7 +447,9 @@ class _QuoteCardPageState extends State<QuoteCardPage> {
                         ? null
                         : () => setState(() => _page--),
                   ),
+                  const SizedBox(width: 12),
                   AppText('${_page + 1} / ${_cards.length}'),
+                  const SizedBox(width: 12),
                   GlassIconButton(
                     icon: CupertinoIcons.chevron_right,
                     label: '下一张摘录',
@@ -410,18 +460,20 @@ class _QuoteCardPageState extends State<QuoteCardPage> {
                 ],
               ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                const Expanded(child: AppText('图标水印')),
-                AppControls.toggle(
-                  context,
-                  key: const ValueKey('quote-watermark'),
-                  value: _watermark,
-                  onChanged: _busy
-                      ? null
-                      : (value) => setState(() => _watermark = value),
-                ),
-              ],
+            MergeSemantics(
+              child: Row(
+                children: [
+                  const Expanded(child: AppText('图标水印')),
+                  AppControls.toggle(
+                    context,
+                    key: const ValueKey('quote-watermark'),
+                    value: _watermark,
+                    onChanged: _busy
+                        ? null
+                        : (value) => setState(() => _watermark = value),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 16),
             Wrap(
@@ -444,6 +496,7 @@ class _QuoteCardPageState extends State<QuoteCardPage> {
                 ),
                 GlassTextButton(
                   key: const ValueKey('quote-share-image'),
+                  tone: GlassButtonTone.primary,
                   onPressed: _busy || (_watermark && _icon == null)
                       ? null
                       : () => _export(true),

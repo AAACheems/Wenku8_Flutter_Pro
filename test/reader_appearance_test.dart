@@ -106,7 +106,7 @@ void main({
           );
           expect(slider.thumbColor, expected.extension<GlassPalette>()!.thumb);
           expect(
-            slider.style.color.withValues(alpha: 1),
+            slider.settings.glassColor.withValues(alpha: 1),
             expected.extension<GlassPalette>()!.tint,
           );
           expect(
@@ -170,7 +170,7 @@ void main({
       );
       expect(speed.thumbColor, expected.extension<GlassPalette>()!.thumb);
       expect(
-        speed.style.color.withValues(alpha: 1),
+        speed.settings.glassColor.withValues(alpha: 1),
         expected.extension<GlassPalette>()!.tint,
       );
       await shot(tester, key, 'paper-${paper.name}-listening');

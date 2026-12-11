@@ -412,7 +412,11 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
         pager.animateToPage(
           destination,
           duration: _effect.duration,
-          curve: Curves.linear,
+          // Staggered applies internal per-fragment Interval easing; slide,
+          // cover, and paper consume the controller curve directly.
+          curve: _effect == ReaderPageEffect.staggered
+              ? Curves.linear
+              : NovelMotion.ease,
         ),
       );
     } else {
@@ -795,7 +799,11 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
                       style: widget.style.copyWith(
                         fontSize: 11,
                         height: 1.3,
-                        color: widget.style.color?.withValues(alpha: .55),
+                        color: widget.style.color?.withValues(
+                          alpha: Theme.of(context).brightness == Brightness.dark
+                              ? .64
+                              : .74,
+                        ),
                       ),
                     ),
                   ],

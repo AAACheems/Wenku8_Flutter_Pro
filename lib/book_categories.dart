@@ -2,7 +2,6 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'app_interactions.dart';
 import 'app_ui.dart';
-import 'feature_pages.dart' show confirmNovelAction;
 import 'local_library_preferences.dart';
 
 /// Shelf and local library use one category vocabulary and assignment store.

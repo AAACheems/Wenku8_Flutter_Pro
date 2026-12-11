@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import 'app_interactions.dart';
 import 'app_ui.dart';
 import 'catalog.dart';
 import 'feature_pages.dart';
@@ -36,8 +37,11 @@ class _IllustrationLayoutPageState extends State<IllustrationLayoutPage> {
   bool _saving = false;
   Future<List<String>> _load() async {
     if (_paragraph == null) return const [];
-    final volume = NovelVolume.of(widget.novel.chapters).firstWhere(
+    final volumes = NovelVolume.of(widget.novel.chapters);
+    if (volumes.isEmpty) return const [];
+    final volume = volumes.firstWhere(
       (volume) => widget.chapter >= volume.start && widget.chapter < volume.end,
+      orElse: () => volumes.first,
     );
     final images = <String>{};
     for (final chapter in widget.novel.chapters.sublist(
@@ -95,8 +99,18 @@ class _IllustrationLayoutPageState extends State<IllustrationLayoutPage> {
   }
 
   Future<void> _remove(IllustrationPlacement placement) async {
+    final ok = await confirmNovelAction(
+      context,
+      reduceMotion: widget.state.effectiveReduceMotion,
+      title: '移除此处插图？',
+      message: '仅移除正文中的排版位置，卷末原图和正文保留。',
+      confirmLabel: '移除插图位置',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
     try {
       await widget.state.removeIllustration(widget.novel.id, placement.id);
+      if (mounted) showNovelFeedback(context, '已移除插图位置');
     } catch (_) {
       if (mounted) setState(() => _error = '插图位置未能移除，请重试');
     }
@@ -142,6 +156,7 @@ class _IllustrationLayoutPageState extends State<IllustrationLayoutPage> {
   Widget build(BuildContext context) => ArchiveFeaturePage(
     title: '插图排版',
     code: 'ILLUSTRATIONS / PLACEMENT',
+    heroIcon: CupertinoIcons.photo,
     child: AnimatedBuilder(
       animation: widget.state.illustrationChanges,
       builder: (context, _) {
@@ -232,12 +247,10 @@ class _IllustrationLayoutPageState extends State<IllustrationLayoutPage> {
                                 ),
                                 child: Padding(
                                   padding: const EdgeInsets.all(5),
-                                  child: IgnorePointer(
-                                    child: ReaderIllustration(
-                                      url: url,
-                                      sizedFrame: true,
-                                      onOpen: () {},
-                                    ),
+                                  child: ReaderIllustration(
+                                    url: url,
+                                    sizedFrame: true,
+                                    onOpen: null,
                                   ),
                                 ),
                               ),
@@ -248,6 +261,7 @@ class _IllustrationLayoutPageState extends State<IllustrationLayoutPage> {
                       const SizedBox(height: 16),
                       GlassTextButton(
                         key: const ValueKey('illustration-confirm-placement'),
+                        tone: GlassButtonTone.primary,
                         onPressed: _selected == null || _saving ? null : _save,
                         child: AppText(_saving ? '正在保存…' : '嵌入此段之后'),
                       ),
@@ -311,7 +325,8 @@ class _IllustrationLayoutPageState extends State<IllustrationLayoutPage> {
                             ),
                             GlassIconButton(
                               icon: CupertinoIcons.trash,
-                              label: '移除插图位置 ${placement.id}',
+                              tone: GlassButtonTone.destructive,
+                              label: '移除「${placement.chapterTitle}」的插图位置',
                               onPressed: () => _remove(placement),
                             ),
                           ],

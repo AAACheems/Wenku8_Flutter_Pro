@@ -239,6 +239,7 @@ class ReaderIllustration extends StatefulWidget {
     this.localLayout = const LocalImageLayout(),
     this.fontSize = 19,
     this.sizedFrame = false,
+    this.heroTag,
   });
   final String url;
   final VoidCallback? onOpen;
@@ -250,6 +251,7 @@ class ReaderIllustration extends StatefulWidget {
 
   /// Pagination has already resolved percentages against the whole leaf.
   final bool sizedFrame;
+  final Object? heroTag;
   @override
   State<ReaderIllustration> createState() => _ReaderIllustrationState();
 }
@@ -303,19 +305,17 @@ class _ReaderIllustrationState extends State<ReaderIllustration> {
           Widget localRetry() => Semantics(
             button: true,
             label: '图片加载失败，点按重试',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: JellyTapSurface(
               onTap: () {
                 _cache.evict(widget.url);
                 setState(() {
                   _future = _load();
                 });
               },
-              child: const FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Padding(
-                  padding: EdgeInsets.all(2),
-                  child: Icon(CupertinoIcons.arrow_clockwise, size: 24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                child: const Center(
+                  child: Icon(CupertinoIcons.arrow_clockwise, size: 22),
                 ),
               ),
             ),
@@ -359,49 +359,63 @@ class _ReaderIllustrationState extends State<ReaderIllustration> {
               builder: (context, constraints) => GestureDetector(
                 onTap: widget.onOpen,
                 child: Semantics(
-                  label: '章节插图，点击查看大图',
+                  label: widget.fullScreen
+                      ? '章节插图'
+                      : widget.onOpen != null
+                      ? '章节插图，点击查看大图'
+                      : '章节插图',
                   image: true,
-                  child: Image.memory(
-                    bytes,
-                    width: constraints.maxWidth,
-                    height: constraints.maxHeight,
-                    fit: BoxFit.contain,
-                    cacheWidth:
-                        (widget.fullScreen
-                                ? 2400
-                                : (constraints.maxWidth *
-                                          MediaQuery.devicePixelRatioOf(
-                                            context,
-                                          ))
-                                      .round()
-                                      .clamp(1, 1600))
-                            .clamp(
-                              1,
-                              snapshot.data!.size!.width.round().clamp(1, 2400),
-                            ),
-                    frameBuilder: (context, child, frame, sync) => CoverArrival(
-                      bytes: bytes,
-                      ready: frame != null,
-                      placeholder: const LoadingSkeleton(
-                        layout: SkeletonLayout.cover,
-                        label: '正在解码插图',
-                      ),
-                      child: child,
+                  child: SharedElementHero(
+                    tag: widget.heroTag,
+                    borderRadius: BorderRadius.circular(
+                      widget.fullScreen ? 0 : 10,
                     ),
-                    errorBuilder: (context, error, stack) =>
-                        widget.url.startsWith('wenku-local:')
-                        ? localRetry()
-                        : Center(
-                            child: GlassTextButton(
-                              onPressed: () {
-                                _cache.evict(widget.url);
-                                setState(() {
-                                  _future = _load();
-                                });
-                              },
-                              child: const AppText('重新读取插图'),
+                    child: Image.memory(
+                      bytes,
+                      width: constraints.maxWidth,
+                      height: constraints.maxHeight,
+                      fit: BoxFit.contain,
+                      cacheWidth:
+                          (widget.fullScreen
+                                  ? 2400
+                                  : (constraints.maxWidth *
+                                            MediaQuery.devicePixelRatioOf(
+                                              context,
+                                            ))
+                                        .round()
+                                        .clamp(1, 1600))
+                              .clamp(
+                                1,
+                                snapshot.data!.size!.width.round().clamp(
+                                  1,
+                                  2400,
+                                ),
+                              ),
+                      frameBuilder: (context, child, frame, sync) =>
+                          CoverArrival(
+                            bytes: bytes,
+                            ready: frame != null,
+                            placeholder: const LoadingSkeleton(
+                              layout: SkeletonLayout.cover,
+                              label: '正在解码插图',
                             ),
+                            child: child,
                           ),
+                      errorBuilder: (context, error, stack) =>
+                          widget.url.startsWith('wenku-local:')
+                          ? localRetry()
+                          : Center(
+                              child: GlassTextButton(
+                                onPressed: () {
+                                  _cache.evict(widget.url);
+                                  setState(() {
+                                    _future = _load();
+                                  });
+                                },
+                                child: const AppText('重新读取插图'),
+                              ),
+                            ),
+                    ),
                   ),
                 ),
               ),
@@ -421,20 +435,28 @@ class ReaderIllustrationGallery extends StatefulWidget {
     this.cache,
     this.title = '章节插图',
     this.fileNamePrefix = '文库插图',
+    this.initialIndex,
+    this.heroTagBuilder,
+    this.indexedHeroTagBuilder,
   }) : assert(urls.length > 0);
   final List<String> urls;
   final String initialUrl;
+  final int? initialIndex;
   final ReaderIllustrationCache? cache;
   final String title, fileNamePrefix;
+  final Object? Function(String url)? heroTagBuilder;
+  final Object? Function(int index, String url)? indexedHeroTagBuilder;
   @override
   State<ReaderIllustrationGallery> createState() =>
       _ReaderIllustrationGalleryState();
 }
 
 class _ReaderIllustrationGalleryState extends State<ReaderIllustrationGallery> {
-  late int _page = widget.urls
-      .indexOf(widget.initialUrl)
-      .clamp(0, widget.urls.length - 1);
+  late int _page =
+      (widget.initialIndex ?? widget.urls.indexOf(widget.initialUrl)).clamp(
+        0,
+        widget.urls.length - 1,
+      );
   late final _pages = PageController(initialPage: _page);
   bool _saving = false;
   int? _dragPage;
@@ -466,11 +488,16 @@ class _ReaderIllustrationGalleryState extends State<ReaderIllustrationGallery> {
         : distance.abs() > .2
         ? distance.sign.toInt()
         : 0;
-    _pages.animateToPage(
-      (origin + step).clamp(0, widget.urls.length - 1),
-      duration: NovelMotion.contact,
-      curve: NovelMotion.ease,
-    );
+    final target = (origin + step).clamp(0, widget.urls.length - 1);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pages.jumpToPage(target);
+    } else {
+      _pages.animateToPage(
+        target,
+        duration: NovelMotion.micro,
+        curve: NovelMotion.ease,
+      );
+    }
   }
 
   void _dragCancel() {
@@ -558,6 +585,12 @@ class _ReaderIllustrationGalleryState extends State<ReaderIllustrationGallery> {
                   url: widget.urls[index],
                   cache: widget.cache,
                   fullScreen: true,
+                  heroTag:
+                      widget.indexedHeroTagBuilder?.call(
+                        index,
+                        widget.urls[index],
+                      ) ??
+                      widget.heroTagBuilder?.call(widget.urls[index]),
                 ),
               ),
             ),
@@ -618,7 +651,9 @@ class _ZoomableBookImageState extends State<_ZoomableBookImage>
   }
 
   void _changed() {
-    final zoomed = (_scale - _initialScale).abs() > .01;
+    // Only treat scales above initialScale as zoomed so pinching slightly below
+    // 0.9 never breaks horizontal paging across multi-image chapters.
+    final zoomed = _scale > _initialScale + .01;
     if (mounted && zoomed != _zoomed) setState(() => _zoomed = zoomed);
   }
 
@@ -675,7 +710,13 @@ class _ZoomableBookImageState extends State<_ZoomableBookImage>
         onPointerCancel: (event) => _contacts.remove(event.pointer),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: widget.onClose,
+          onTap: () {
+            if (_zoomed) {
+              _animateTo(_bounded(size, _initialScale, 0, 0));
+            } else {
+              widget.onClose();
+            }
+          },
           onDoubleTapDown: (details) => _tap = details.localPosition,
           onDoubleTap: () {
             _animateTo(

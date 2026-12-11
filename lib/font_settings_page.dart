@@ -4,7 +4,6 @@ import 'app_interactions.dart';
 import 'app_typography.dart';
 import 'app_ui.dart';
 import 'book_documents.dart';
-import 'feature_pages.dart' show confirmNovelAction;
 import 'library_state.dart';
 import 'user_fonts.dart';
 

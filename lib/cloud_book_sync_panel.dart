@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'app_ui.dart';
@@ -126,6 +128,7 @@ class CloudBookSyncPanel extends StatelessWidget {
           const SizedBox(height: 12),
           GlassPillButton(
             icon: CupertinoIcons.arrow_2_circlepath,
+            tone: GlassButtonTone.primary,
             label: sync.busy ? '正在同步' : '立即同步',
             onPressed:
                 sync.busy ||
@@ -138,13 +141,27 @@ class CloudBookSyncPanel extends StatelessWidget {
           ),
           if (sync.connection != null)
             GlassTextButton(
-              onPressed: sync.busy ? null : sync.disconnect,
+              tone: GlassButtonTone.destructive,
+              onPressed: sync.busy
+                  ? null
+                  : () async {
+                      final confirmed = await confirmNovelAction(
+                        context,
+                        title: '断开云端同步连接？',
+                        message: '仅移除同步连接配置，本机书籍、进度与云端文件均保留。',
+                        confirmLabel: '断开连接',
+                      );
+                      if (confirmed) unawaited(sync.disconnect());
+                    },
               child: const AppText('断开连接'),
             ),
           if (sync.status != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),
-              child: AppText(sync.status!),
+              child: Semantics(
+                liveRegion: true,
+                child: AppText(sync.status!),
+              ),
             ),
           AnimatedOptionSection(
             expanded: sync.error != null,
@@ -152,9 +169,12 @@ class CloudBookSyncPanel extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const SizedBox(height: 12),
-                AppText(
-                  sync.error ?? '',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                Semantics(
+                  liveRegion: true,
+                  child: AppText(
+                    sync.error ?? '',
+                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  ),
                 ),
                 GlassTextButton(
                   onPressed: sync.busy ? null : () => sync.recover('next'),
@@ -188,10 +208,14 @@ class CloudBookSyncPanel extends StatelessWidget {
     bool value,
     String key,
     Future<void> Function(bool) changed,
-  ) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 10),
-    child: Row(
-      children: [
+  ) => MergeSemantics(
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: sync.busy ? null : () => _configure(context, () => changed(!value)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -222,6 +246,8 @@ class CloudBookSyncPanel extends StatelessWidget {
               : (v) => _configure(context, () => changed(v)),
         ),
       ],
+    ),
+      ),
     ),
   );
 }

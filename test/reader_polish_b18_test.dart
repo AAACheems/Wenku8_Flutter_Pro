@@ -4,7 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:liquid_glass_easy/liquid_glass_easy.dart' as easy;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:wenku8_flutter/app_ui.dart';
 import 'package:wenku8_flutter/catalog.dart';
 import 'package:wenku8_flutter/glass_dock.dart';
@@ -128,9 +128,9 @@ void main() {
         expect(toggle.activeColor, isNot(scheme.primary));
         expect(toggle.thumbColor, ArchiveDesign.milk);
         expect(toggle.inactiveColor, isNot(toggle.activeColor));
-        expect(find.byType(easy.LiquidGlassSwitch), findsNWidgets(3));
-        expect(find.byType(easy.LiquidGlassSlider), findsOneWidget);
-        expect(find.byType(easy.LiquidGlassSegmented), findsOneWidget);
+        expect(find.byType(lgw.GlassSwitch), findsNWidgets(3));
+        expect(find.byType(lgw.GlassSlider), findsOneWidget);
+        expect(find.byType(lgw.GlassSegmentedControl), findsOneWidget);
         final semantics = tester.ensureSemantics();
         expect(
           tester.getSemantics(find.byKey(const ValueKey('switch-disabled'))),

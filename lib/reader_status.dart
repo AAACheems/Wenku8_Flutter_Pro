@@ -75,34 +75,52 @@ class _ReaderStatusFooterState extends State<ReaderStatusFooter>
     super.dispose();
   }
 
+  IconData _batteryIcon(int level) {
+    if (level >= 85) return CupertinoIcons.battery_100;
+    if (level >= 55) return CupertinoIcons.battery_75_percent;
+    if (level >= 20) return CupertinoIcons.battery_25;
+    return CupertinoIcons.battery_0;
+  }
+
   @override
   Widget build(BuildContext context) {
     final time =
         '${_time.hour.toString().padLeft(2, '0')}:${_time.minute.toString().padLeft(2, '0')}';
-    return IgnorePointer(
-      child: SizedBox(
-        key: const ValueKey('reader-system-footer'),
-        height: ReaderStatusFooter.heightFor(context),
-        child: DefaultTextStyle.merge(
-          style: TextStyle(
-            fontSize: 11,
-            height: 1.3,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-          child: Row(
-            children: [
-              AppText(time, key: const ValueKey('reader-status-time')),
-              const Spacer(),
-              if (_charging) const Icon(CupertinoIcons.bolt_fill, size: 11),
-              if (_battery != null) ...[
-                const Icon(CupertinoIcons.battery_100, size: 15),
-                const SizedBox(width: 5),
-                AppText(
-                  '$_battery%',
-                  key: const ValueKey('reader-status-battery'),
-                ),
+    final scheme = Theme.of(context).colorScheme;
+    final lowBattery = _battery != null && _battery! <= 15 && !_charging;
+    final batteryColor = lowBattery ? scheme.error : scheme.onSurfaceVariant;
+    return ExcludeSemantics(
+      child: IgnorePointer(
+        child: SizedBox(
+          key: const ValueKey('reader-system-footer'),
+          height: ReaderStatusFooter.heightFor(context),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(
+              fontSize: 11,
+              height: 1.3,
+              color: scheme.onSurfaceVariant,
+            ),
+            child: Row(
+              children: [
+                AppText(time, key: const ValueKey('reader-status-time')),
+                const Spacer(),
+                if (_charging)
+                  Icon(
+                    CupertinoIcons.bolt_fill,
+                    size: 11,
+                    color: ArchiveDesign.accentColor(scheme.brightness),
+                  ),
+                if (_battery != null) ...[
+                  Icon(_batteryIcon(_battery!), size: 15, color: batteryColor),
+                  const SizedBox(width: 5),
+                  AppText(
+                    '$_battery%',
+                    key: const ValueKey('reader-status-battery'),
+                    style: lowBattery ? TextStyle(color: batteryColor) : null,
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

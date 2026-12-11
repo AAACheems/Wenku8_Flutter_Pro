@@ -116,132 +116,157 @@ class _ReaderFindPanelState extends State<ReaderFindPanel> {
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: math.min(520, MediaQuery.sizeOf(context).height * .64),
-    child: CustomScrollView(
-      key: const ValueKey('reader-find-scroll'),
-      primary: false,
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 14, 8),
-          sliver: SliverToBoxAdapter(
-            child: Row(
-              children: [
-                const Expanded(
-                  child: ArchiveSection(
-                    title: '章内查找',
-                    code: 'READER / TEXT QUERY',
-                  ),
-                ),
-                GlassIconButton(
-                  icon: CupertinoIcons.xmark,
-                  label: '关闭章内查找',
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 14),
-          sliver: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AppSearchField(
-                  inputKey: const ValueKey('reader-find-field'),
-                  controller: _query,
-                  hint: '查找当前章节文字',
-                  onSubmitted: (_) => _search(),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  _searching
-                      ? '正在查找…'
-                      : _query.text.trim().isEmpty
-                      ? '仅查找已加载的本章正文，点按结果跳到原文。'
-                      : _query.text.trim().length > 120
-                      ? '查找文字请控制在 120 字以内'
-                      : _result.matches.isEmpty
-                      ? '本章没有匹配文字'
-                      : _result.truncated
-                      ? '显示前 500 处匹配，请缩短查找范围'
-                      : '${_result.matches.length} 处匹配',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (!_searching)
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
-            sliver: SliverList.builder(
-              itemCount: _result.matches.length,
-              itemBuilder: (context, index) {
-                final match = _result.matches[index];
-                final text = widget.content.paragraphs[match.paragraph];
-                final start = math.max(0, match.start - 24);
-                final end = math.min(text.length, match.end + 56);
-                return JellyTapSurface(
-                  key: ValueKey('reader-find-result-$index'),
-                  onTap: () {
-                    FocusScope.of(context).unfocus();
-                    Navigator.pop(context, match);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 14,
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = ArchiveDesign.accentColor(scheme.brightness);
+    final tooLong = _query.text.trim().length > 120;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final height = constraints.hasBoundedHeight
+            ? math.min(520.0, constraints.maxHeight)
+            : math.min(520.0, MediaQuery.sizeOf(context).height * .64);
+        return SizedBox(
+          height: height,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 8, 14, 8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: ArchiveSection(
+                        title: '章内查找',
+                        code: 'READER / TEXT QUERY',
+                      ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '第 ${match.paragraph + 1} 段 · ${index + 1}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onSurfaceVariant,
-                          ),
+                    GlassIconButton(
+                      icon: CupertinoIcons.xmark,
+                      label: '关闭章内查找',
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AppSearchField(
+                      inputKey: const ValueKey('reader-find-field'),
+                      controller: _query,
+                      hint: '查找当前章节文字',
+                      onSubmitted: (_) => _search(),
+                    ),
+                    const SizedBox(height: 10),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _searching
+                            ? '正在查找…'
+                            : _query.text.trim().isEmpty
+                            ? '仅查找已加载的本章正文，点按结果跳到原文。'
+                            : tooLong
+                            ? '查找文字请控制在 120 字以内'
+                            : _result.matches.isEmpty
+                            ? '本章没有匹配文字'
+                            : _result.truncated
+                            ? '显示前 500 处匹配，请缩短查找范围'
+                            : '${_result.matches.length} 处匹配',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: tooLong
+                              ? scheme.error
+                              : scheme.onSurfaceVariant,
                         ),
-                        const SizedBox(height: 5),
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text:
-                                    '${start > 0 ? '…' : ''}${text.substring(start, match.start)}',
-                              ),
-                              TextSpan(
-                                text: text.substring(match.start, match.end),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: CustomScrollView(
+                  key: const ValueKey('reader-find-scroll'),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  primary: false,
+                  slivers: [
+                    if (!_searching)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
+                        sliver: SliverList.builder(
+                          itemCount: _result.matches.length,
+                          itemBuilder: (context, index) {
+                            final match = _result.matches[index];
+                            final text =
+                                widget.content.paragraphs[match.paragraph];
+                            final start = math.max(0, match.start - 24);
+                            final end = math.min(text.length, match.end + 56);
+                            return JellyTapSurface(
+                              key: ValueKey('reader-find-result-$index'),
+                              onTap: () {
+                                FocusScope.of(context).unfocus();
+                                Navigator.pop(context, match);
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 14,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '第 ${match.paragraph + 1} 段 · ${index + 1}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text.rich(
+                                      TextSpan(
+                                        children: [
+                                          TextSpan(
+                                            text:
+                                                '${start > 0 ? '…' : ''}${text.substring(start, match.start)}',
+                                          ),
+                                          TextSpan(
+                                            text: text.substring(
+                                              match.start,
+                                              match.end,
+                                            ),
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              color: accent,
+                                            ),
+                                          ),
+                                          TextSpan(
+                                            text:
+                                                '${text.substring(match.end, end)}${end < text.length ? '…' : ''}',
+                                          ),
+                                        ],
+                                      ),
+                                      maxLines: 4,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
                                 ),
                               ),
-                              TextSpan(
-                                text:
-                                    '${text.substring(match.end, end)}${end < text.length ? '…' : ''}',
-                              ),
-                            ],
-                          ),
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
+                            );
+                          },
                         ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
-      ],
-    ),
-  );
+        );
+      },
+    );
+  }
 }
 
 /// Updating a match touches only the currently materialized lazy paragraphs.
@@ -294,9 +319,10 @@ class ReaderHighlightText extends StatelessWidget {
             TextSpan(
               text: text.substring(start, end),
               style: TextStyle(
-                backgroundColor: Theme.of(
-                  context,
-                ).colorScheme.onSurface.withValues(alpha: .14),
+                backgroundColor: ArchiveDesign.accentSoft(
+                  Theme.of(context).brightness,
+                ),
+                color: ArchiveDesign.accentColor(Theme.of(context).brightness),
               ),
             ),
             TextSpan(text: text.substring(end)),

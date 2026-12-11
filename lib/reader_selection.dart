@@ -367,58 +367,82 @@ class ReaderSelection extends StatelessWidget {
               (anchors.secondaryAnchor ?? anchors.primaryAnchor) +
               const Offset(0, 8),
         ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: GlassOverlaySurface(
-            key: const ValueKey('reader-selection-toolbar'),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: MediaQuery.sizeOf(context).width - 44,
-                ),
-                child: Wrap(
-                  children: [
-                    for (final item in region.contextMenuButtonItems)
-                      if (item.type == ContextMenuButtonType.copy)
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(
+            begin: MediaQuery.disableAnimationsOf(context) ? 1.0 : 0.0,
+            end: 1.0,
+          ),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : NovelMotion.micro,
+          curve: NovelMotion.settle,
+          builder: (context, t, child) {
+            // Never wrap live GlassOverlaySurface (LiquidGlass) in an Opacity
+            // saveLayer: use pure geometry scale settle and omit transform at rest.
+            if ((1.0 - t).abs() < 0.001) return child!;
+            final scale = 0.94 + 0.06 * t;
+            return Transform.scale(scale: scale, child: child);
+          },
+          child: Material(
+            type: MaterialType.transparency,
+            child: GlassOverlaySurface(
+              key: const ValueKey('reader-selection-toolbar'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width - 44,
+                  ),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final item in region.contextMenuButtonItems)
+                        if (item.type == ContextMenuButtonType.copy)
+                          GlassTextButton(
+                            key: ValueKey('reader-selection-${item.type.name}'),
+                            onPressed: () async {
+                              HapticFeedback.selectionClick();
+                              final text = controller.quote.text;
+                              region.hideToolbar();
+                              try {
+                                await Clipboard.setData(
+                                  ClipboardData(text: text),
+                                );
+                                controller.clear();
+                                if (context.mounted) {
+                                  showNovelFeedback(context, '已复制');
+                                }
+                              } catch (_) {
+                                if (context.mounted) {
+                                  showNovelFeedback(context, '复制失败，请重试');
+                                }
+                              }
+                            },
+                            child: const AppText('复制'),
+                          ),
+                      if (onBookmark != null)
                         GlassTextButton(
-                          key: ValueKey('reader-selection-${item.type.name}'),
-                          onPressed: () async {
-                            final text = controller.quote.text;
-                            region.hideToolbar();
-                            try {
-                              await Clipboard.setData(
-                                ClipboardData(text: text),
-                              );
-                              controller.clear();
-                              if (context.mounted) {
-                                showNovelFeedback(context, '已复制');
-                              }
-                            } catch (_) {
-                              if (context.mounted) {
-                                showNovelFeedback(context, '复制失败，请重试');
-                              }
-                            }
+                          key: const ValueKey('reader-selection-bookmark'),
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            action(onBookmark!);
                           },
-                          child: const AppText('复制'),
+                          child: const AppText('书签'),
                         ),
-                    if (onBookmark != null)
-                      GlassTextButton(
-                        key: const ValueKey('reader-selection-bookmark'),
-                        onPressed: () => action(onBookmark!),
-                        child: const AppText('书签'),
-                      ),
-                    if (onIllustrations != null)
-                      GlassTextButton(
-                        key: const ValueKey('reader-selection-illustrations'),
-                        onPressed: () {
-                          region.hideToolbar();
-                          controller.clear();
-                          onIllustrations!();
-                        },
-                        child: const AppText('插图'),
-                      ),
-                  ],
+                      if (onIllustrations != null)
+                        GlassTextButton(
+                          key: const ValueKey('reader-selection-illustrations'),
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            region.hideToolbar();
+                            controller.clear();
+                            onIllustrations!();
+                          },
+                          child: const AppText('插图'),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),

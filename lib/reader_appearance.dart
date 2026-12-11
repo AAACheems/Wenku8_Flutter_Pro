@@ -24,7 +24,9 @@ ThemeData readerTheme(
   final scheme = base.colorScheme.copyWith(
     surface: paper,
     onSurface: ink,
-    onSurfaceVariant: raised(.64),
+    // Light papers need 0.74 lerp so secondary metadata/status labels exceed
+    // WCAG AA 4.5:1 across milk, parchment, sage, and system-light palettes.
+    onSurfaceVariant: raised(dark ? .64 : .74),
     primary: ink,
     onPrimary: paper,
     surfaceDim: paper,

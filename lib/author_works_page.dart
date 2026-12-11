@@ -10,6 +10,7 @@ import 'novel_feed_controller.dart';
 import 'offline_repository.dart';
 import 'tag_catalogue.dart';
 import 'pages.dart' show NovelRow, FeedRefresh, FeedFooter, openDetail;
+import 'wenku_account.dart' show WenkuAccount;
 
 class AuthorWorksRepository extends NovelRepository {
   const AuthorWorksRepository(
@@ -116,6 +117,7 @@ class _AuthorWorksPageState extends State<AuthorWorksPage> {
   @override
   Widget build(BuildContext context) => ArchiveFeaturePage(
     title: widget.tagSearch ? '标签书单' : '作者作品',
+    heroIcon: widget.tagSearch ? CupertinoIcons.tag : CupertinoIcons.person_2,
     code: widget.tagSearch
         ? 'TAGS / CATALOGUE'
         : widget.localOnly
@@ -128,7 +130,7 @@ class _AuthorWorksPageState extends State<AuthorWorksPage> {
           return ContentNotice(
             icon: CupertinoIcons.wifi_exclamationmark,
             title: '作品加载失败',
-            message: '请检查网络后重试',
+            message: WenkuAccount.describeError(_feed.error!),
             onRetry: _feed.retry,
           );
         }
@@ -198,7 +200,7 @@ class _AuthorWorksPageState extends State<AuthorWorksPage> {
                       itemCount: _feed.items.length,
                       itemBuilder: (context, i) {
                         final book = _feed.items[i],
-                            tag = CoverHeroTag(context, _feed.items[i].id);
+                            tag = CoverHeroTag(this, _feed.items[i].id);
                         return LoadedContentItem(
                           key: ValueKey(book.id),
                           index: i + 1,

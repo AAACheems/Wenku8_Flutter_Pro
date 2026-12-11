@@ -414,8 +414,9 @@ class _AppUpdatePromptRoute extends PopupRoute<bool> {
 }
 
 class AppUpdatePage extends StatelessWidget {
-  const AppUpdatePage({super.key, this.updates});
+  const AppUpdatePage({super.key, this.updates, this.iconHeroTag});
   final AppUpdates? updates;
+  final Object? iconHeroTag;
   @override
   Widget build(BuildContext context) => updates == null
       ? _page(context)
@@ -439,9 +440,14 @@ class AppUpdatePage extends StatelessWidget {
               label: '返回设置',
               onPressed: () => Navigator.pop(context),
             ),
-            title: const ArchiveRouteTitle(
+            title: ArchiveRouteTitle(
               title: '关于轻小说文库',
               code: 'SYSTEM / ABOUT',
+              leadingBadge: SharedElementHero.iconBadge(
+                context,
+                icon: CupertinoIcons.info_circle,
+                tag: iconHeroTag,
+              ),
             ),
           ),
           body: ListView(

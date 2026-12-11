@@ -79,27 +79,20 @@ class _LandingPlane extends CustomPainter {
         ? 1.0
         : 1 - Curves.easeInOut.transform(((t - .7) / .3).clamp(0.0, 1.0));
     if (strength <= 0) return;
+    final accent = ArchiveDesign.accentColor(
+      dark ? Brightness.dark : Brightness.light,
+    );
     final rect = Rect.fromLTWH(-8, -3, size.width + 16, size.height + 6);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         rect,
         const Radius.circular(ArchiveDesign.panelRadius),
       ),
-      Paint()
-        ..color =
-            (dark
-                    ? ArchiveDesign.milk
-                    : Color.lerp(
-                        ArchiveDesign.milk,
-                        ArchiveDesign.darkSurface,
-                        .065,
-                      )!)
-                .withValues(alpha: strength * (dark ? .13 : .92)),
+      Paint()..color = accent.withValues(alpha: strength * (dark ? .20 : .13)),
     );
     final rule = Paint()
-      ..color = (dark ? ArchiveDesign.milk : ArchiveDesign.darkSurface)
-          .withValues(alpha: strength * (dark ? .65 : .42))
-      ..strokeWidth = 1.3
+      ..color = accent.withValues(alpha: strength * (dark ? .72 : .60))
+      ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke;
     canvas.drawLine(
       Offset(rect.left, rect.top),

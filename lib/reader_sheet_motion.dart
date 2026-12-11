@@ -157,24 +157,28 @@ class ReaderSheetMotionRender extends RenderProxyBox {
     canvas.save();
     canvas.translate(offset.dx, offset.dy);
     canvas.clipRect(Offset.zero & size);
-    final spread = math.min(26.0, size.width * .07) * _envelope;
+    final spread = math.min(32.0, size.width * .085) * _envelope;
     final shadow = Rect.fromLTWH(
       _edge + math.min(0, _fold) - spread,
       0,
       _fold.abs() + spread * 2,
       size.height,
     );
-    final dark = config.paper.computeLuminance() < .15;
+    final lum = config.paper.computeLuminance();
+    final dark = lum < .15;
+    // Two-stage crease shadow: wide soft penumbra + tight dark contact core.
     canvas.drawRect(
       shadow,
       Paint()
         ..shader = LinearGradient(
           colors: [
             Colors.transparent,
-            Colors.black.withValues(alpha: (dark ? .3 : .2) * _envelope),
+            Colors.black.withValues(alpha: (dark ? .14 : .09) * _envelope),
+            Colors.black.withValues(alpha: (dark ? .36 : .24) * _envelope),
+            Colors.black.withValues(alpha: (dark ? .14 : .09) * _envelope),
             Colors.transparent,
           ],
-          stops: const [0, .5, 1],
+          stops: const [0, .28, .5, .72, 1],
         ).createShader(shadow),
     );
     if (_fold.abs() > .01) {
@@ -187,8 +191,8 @@ class ReaderSheetMotionRender extends RenderProxyBox {
         ..close();
       final rect = fold.getBounds();
       final colors = [
-        Color.lerp(config.paper, Colors.black, dark ? .08 : .15)!,
-        Color.lerp(config.paper, Colors.white, dark ? .14 : .3)!,
+        Color.lerp(config.paper, Colors.black, dark ? .10 : .17)!,
+        Color.lerp(config.paper, Colors.white, dark ? .16 : .36)!,
         config.paper,
       ];
       canvas.drawPath(
@@ -196,8 +200,21 @@ class ReaderSheetMotionRender extends RenderProxyBox {
         Paint()
           ..shader = LinearGradient(
             colors: _sign > 0 ? colors : colors.reversed.toList(),
-            stops: const [0, .48, 1],
+            stops: const [0, .46, 1],
           ).createShader(rect),
+      );
+      // Subtle paper-edge specular highlight rim along the front curved crease.
+      final crease = Path()
+        ..moveTo(x, 0)
+        ..cubicTo(x + _bend, h * .25, x + _bend, h * .75, x, h);
+      canvas.drawPath(
+        crease,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.1
+          ..color = (dark ? Colors.white : const Color(0xFFFFFDF8)).withValues(
+            alpha: (dark ? .14 : .48) * _envelope,
+          ),
       );
     }
     canvas.restore();
@@ -210,25 +227,29 @@ class ReaderSheetMotionRender extends RenderProxyBox {
     if (config.front && _envelope > .001) {
       final movesFromRight = config.incoming ? _sign > 0 : _sign < 0;
       final edge = displacement.dx + (movesFromRight ? 0 : size.width);
-      final width = math.min(22.0, size.width * .055) * _envelope;
+      final width = math.min(30.0, size.width * .075) * _envelope;
       final rect = Rect.fromLTWH(
         movesFromRight ? edge - width : edge,
         0,
         width,
         size.height,
       );
+      final dark = config.paper.computeLuminance() < .15;
       final canvas = context.canvas;
       canvas.save();
       canvas.translate(offset.dx, offset.dy);
       canvas.clipRect(Offset.zero & size);
-      final ink = Colors.black.withValues(alpha: .16 * _envelope);
+      // Two-layer depth shadow: soft wide penumbra + crisp leaf-edge contact.
+      final soft = Colors.black.withValues(alpha: (dark ? .10 : .06) * _envelope);
+      final core = Colors.black.withValues(alpha: (dark ? .28 : .19) * _envelope);
       canvas.drawRect(
         rect,
         Paint()
           ..shader = LinearGradient(
             colors: movesFromRight
-                ? [Colors.transparent, ink]
-                : [ink, Colors.transparent],
+                ? [Colors.transparent, soft, core]
+                : [core, soft, Colors.transparent],
+            stops: movesFromRight ? const [0, .62, 1] : const [0, .38, 1],
           ).createShader(rect),
       );
       canvas.restore();

@@ -5,7 +5,6 @@ import 'package:flutter/semantics.dart';
 import 'app_ui.dart';
 import 'app_search_field.dart';
 import 'catalog.dart';
-import 'feature_pages.dart' show confirmNovelAction;
 import 'library_state.dart';
 import 'local_books.dart';
 import 'local_book_series.dart';

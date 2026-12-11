@@ -131,6 +131,8 @@ class _ReaderVolumeIllustrationsPageState
       initialUrl: url,
       title: '本卷插图',
       fileNamePrefix: widget.novel.title,
+      heroTagBuilder: (target) =>
+          SharedHeroTag(this, 'volume-illustration', target),
     ),
     reduceMotion: widget.reduceMotion,
   );
@@ -206,6 +208,11 @@ class _ReaderVolumeIllustrationsPageState
                       child: ReaderIllustration(
                         url: images[index],
                         fitPage: true,
+                        heroTag: SharedHeroTag(
+                          this,
+                          'volume-illustration',
+                          images[index],
+                        ),
                         onOpen: () => _open(images[index]),
                       ),
                     ),

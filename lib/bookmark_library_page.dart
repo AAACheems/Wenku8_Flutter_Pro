@@ -51,9 +51,11 @@ class BookmarkLibraryPage extends StatefulWidget {
     super.key,
     required this.state,
     required this.repository,
+    this.iconHeroTag,
   });
   final LibraryState state;
   final NovelRepository repository;
+  final Object? iconHeroTag;
   @override
   State<BookmarkLibraryPage> createState() => _BookmarkLibraryPageState();
 }
@@ -132,6 +134,8 @@ class _BookmarkLibraryPageState extends State<BookmarkLibraryPage> {
   Widget build(BuildContext context) => ArchiveFeaturePage(
     title: '书签',
     code: 'PERSONAL / EXCERPTS',
+    heroIcon: CupertinoIcons.bookmark,
+    iconHeroTag: widget.iconHeroTag,
     child: AnimatedBuilder(
       animation: widget.state.bookmarkChanges,
       builder: (context, _) {
@@ -189,6 +193,7 @@ class _BookmarkLibraryPageState extends State<BookmarkLibraryPage> {
                 }
                 final entry = entries[index - 1], mark = entry.bookmark;
                 final novel = _known(entry.novelId);
+                final quoteHeroTag = SharedHeroTag(this, 'quote', mark.id);
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 16),
                   child: ContentPanel(
@@ -198,14 +203,18 @@ class _BookmarkLibraryPageState extends State<BookmarkLibraryPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (mark.quote.isNotEmpty) ...[
-                          AppText(
-                            mark.quote,
-                            maxLines: 5,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontFamily: 'SourceHanSerifCN',
-                              fontSize: 15,
-                              height: 1.75,
+                          SharedElementHero(
+                            tag: quoteHeroTag,
+                            borderRadius: BorderRadius.circular(12),
+                            child: AppText(
+                              mark.quote,
+                              maxLines: 5,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'SourceHanSerifCN',
+                                fontSize: 15,
+                                height: 1.75,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 20),
@@ -232,6 +241,7 @@ class _BookmarkLibraryPageState extends State<BookmarkLibraryPage> {
                           children: [
                             GlassTextButton(
                               key: ValueKey('bookmark-read-${mark.id}'),
+                              tone: GlassButtonTone.primary,
                               onPressed: _opening == null
                                   ? () => _open(entry.novelId, mark)
                                   : null,
@@ -252,6 +262,7 @@ class _BookmarkLibraryPageState extends State<BookmarkLibraryPage> {
                                       author: novel?.author ?? '',
                                       chapter: mark.chapterTitle,
                                     ),
+                                    heroTag: quoteHeroTag,
                                   ),
                                   reduceMotion: widget.state.reduceMotion,
                                 ),
@@ -260,6 +271,7 @@ class _BookmarkLibraryPageState extends State<BookmarkLibraryPage> {
                             GlassIconButton(
                               icon: CupertinoIcons.trash,
                               label: '删除书签 ${mark.id}',
+                              tone: GlassButtonTone.destructive,
                               onPressed: () => _remove(entry.novelId, mark),
                             ),
                           ],

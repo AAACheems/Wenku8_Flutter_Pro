@@ -43,6 +43,7 @@ import 'listening/custom_tts_page.dart';
 import 'local_platform.dart';
 import 'local_books.dart';
 import 'local_library_page.dart';
+import 'performance_preferences.dart';
 import 'local_book_editor.dart';
 import 'local_book_removal.dart';
 import 'local_book_importer.dart';
@@ -83,6 +84,7 @@ import 'wenku_features.dart';
 import 'legacy_import_page.dart';
 import 'legacy_transport.dart';
 import 'review_pages.dart';
+import 'wenku_account.dart' show WenkuAccount;
 
 export 'app_ui.dart' show sectionHeader;
 
@@ -177,7 +179,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
         }
       });
   late final AnimationController _pageTransition =
-      AnimationController(vsync: this, duration: NovelMotion.enter, value: 1)
+      AnimationController(vsync: this, duration: NovelMotion.tabSwitch, value: 1)
         ..addStatusListener((status) {
           if (status == AnimationStatus.completed && mounted) {
             setState(() => _outgoingTab = null);
@@ -252,7 +254,11 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
               localPage ?? const Center(child: AppText('当前演示数据源未启用本地书库')),
               settings,
             ]
-            .map((page) => RepaintBoundary(child: Atmosphere(child: page)))
+            .map(
+              (page) => RepaintBoundary(
+                child: Atmosphere(shareScrollEdges: false, child: page),
+              ),
+            )
             .toList(growable: false);
     _ensureCatalog();
   }
@@ -424,7 +430,13 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
 
   void _selectTab(int index, {bool feedback = true}) {
     if (index == _tab || !_visibleTabs.contains(index)) return;
-    if (index == 2) _localLibrary.refresh?.call();
+    if (index == 2) {
+      // Defer local-library directory refresh out of frame 0 so the first
+      // animation frame of the tab glide is never stalled by sync I/O/sort.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tab == 2) _localLibrary.refresh?.call();
+      });
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     final reduceMotion =
         widget.state.reduceMotion || MediaQuery.disableAnimationsOf(context);
@@ -467,12 +479,10 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
               ignoring: !active || _searchMounted,
               child: ExcludeSemantics(
                 excluding: !active || _searchMounted,
-                child: ArchivePlaneTransition(
+                child: TabSpatialTransition(
                   key: ValueKey('home-archive-plane-$index'),
                   animation: animation,
-                  kind: outgoing
-                      ? ArchivePlaneKind.outgoing
-                      : ArchivePlaneKind.incoming,
+                  outgoing: outgoing,
                   direction: _tabDirection,
                   child: ArchiveMotionScope(
                     animation: animation,
@@ -489,21 +499,26 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => LibraryWorkspace(
-    reduceMotion: widget.state.reduceMotion,
-    child: PopScope<void>(
-      canPop: !_searchMounted,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && _searchMounted) _closeSearch();
-      },
-      child: Scaffold(
-        body: Atmosphere(
-          // Each tab/search paints its own archive diagram; the shell only
-          // supplies the fallback canvas during a transition.
-          archiveBackdrop: false,
-          child: Stack(
-            children: [
-              Positioned.fill(
+  Widget build(BuildContext context) => RouteGlassMotionScope(
+    extraAnimations: [_pageTransition, _searchExpansion],
+    child: LibraryWorkspace(
+      reduceMotion: widget.state.effectiveReduceMotion,
+      child: Builder(
+        builder: (context) {
+          final workspaceOpen = LibraryWorkspace.isOpenOf(context);
+          return PopScope<void>(
+            canPop: !_searchMounted || workspaceOpen,
+            onPopInvokedWithResult: (didPop, result) {
+              if (!didPop && _searchMounted && !workspaceOpen) _closeSearch();
+            },
+            child: Scaffold(
+          body: Atmosphere(
+            // Each tab/search paints its own opaque gradient & archive diagram;
+            // the shell owns the shared scroll-edge group and a flat fallback.
+            archiveBackdrop: false,
+            gradientBackdrop: false,
+            child: EasyGlassHoistedLayer(
+              backdrop: Positioned.fill(
                 child: Stack(
                   children: [
                     Positioned.fill(
@@ -526,6 +541,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                             key: const ValueKey('search-archive-plane'),
                             animation: _searchExpansion,
                             child: Atmosphere(
+                              shareScrollEdges: false,
                               child: InlineSearchResults(
                                 feed: _activeSearch,
                                 state: widget.state,
@@ -550,6 +566,18 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                           ),
                         ),
                       ),
+                    const Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      child: DockUnderlay(),
+                    ),
+                  ],
+                ),
+              ),
+              overlay: Positioned.fill(
+                child: Stack(
+                  children: [
                     Positioned(
                       key: const ValueKey('home-pinned-header'),
                       top: 0,
@@ -561,114 +589,103 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                             : ArchiveMotionScope(
                                 animation: _pageTransition,
                                 enabled: !_reduceMotion,
-                                child: Row(
-                                  children: [
-                                    Expanded(child: _headers[_tab](context)),
-                                    if (ListeningScope.maybeOf(context)
-                                        case final listening?)
-                                      SelectedValueBuilder<
-                                        ListeningSnapshot,
-                                        Novel?
-                                      >(
-                                        listenable: listening.snapshot,
-                                        select: (session) => session.active
-                                            ? session.novel
-                                            : null,
-                                        builder: (context, novel, _) =>
-                                            novel == null
-                                            ? const SizedBox.shrink()
-                                            : Padding(
-                                                padding: const EdgeInsets.only(
-                                                  left: 4,
-                                                ),
-                                                child: GlassIconButton(
-                                                  key: const ValueKey(
-                                                    'home-listening-entry',
-                                                  ),
-                                                  icon:
-                                                      CupertinoIcons.headphones,
-                                                  label:
-                                                      '正在听书 · ${novel.title}',
-                                                  onPressed: () {
-                                                    // This button does not rebuild at clip boundaries;
-                                                    // opening the panel still uses the live cursor.
-                                                    final session = listening
-                                                        .snapshot
-                                                        .value;
-                                                    if (session.novel == null ||
-                                                        !session.active) {
-                                                      return;
-                                                    }
-                                                    showListeningPanel(
-                                                      context,
-                                                      controller: listening,
-                                                      novel: session.novel!,
-                                                      chapter: session.chapter,
-                                                      paragraph:
-                                                          session
-                                                              .current
-                                                              ?.paragraph ??
-                                                          0,
-                                                      reduceMotion: widget
-                                                          .state
-                                                          .reduceMotion,
-                                                    );
-                                                  },
-                                                ),
-                                              ),
-                                      ),
-                                  ],
-                                ),
+                                child: _headers[_tab](context),
                               ),
                       ),
                     ),
+                    AnimatedBuilder(
+                      animation: _searchExpansion,
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            22 + MediaQuery.paddingOf(context).left,
+                            0,
+                            22 + MediaQuery.paddingOf(context).right,
+                            12 + MediaQuery.paddingOf(context).bottom,
+                          ),
+                          child: LibraryReflowPart(
+                            child: GlassDock(
+                              key: const ValueKey('liquid-dock'),
+                              selectedIndex: _visibleTabs.indexOf(_tab),
+                              reduceMotion: widget.state.reduceMotion,
+                              onSelected: (slot) =>
+                                  _selectTab(_visibleTabs[slot]),
+                              items: [
+                                for (final page in _visibleTabs)
+                                  _dockItems[page],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      builder: (context, child) {
+                        // Never wrap live GlassDock in Opacity (even opacity == 1.0
+                        // ejects it from Impeller's GlassBackdropGroup). Slide smoothly
+                        // below the bottom edge while search opens and take Offstage
+                        // once fully covered.
+                        final t = _searchExpansion.value;
+                        final hidden = t >= 0.99;
+                        Widget dock = IgnorePointer(
+                          ignoring: _searchMounted,
+                          child: ExcludeSemantics(
+                            excluding: _searchMounted,
+                            child: Offstage(offstage: hidden, child: child),
+                          ),
+                        );
+                        if (t > 0.001 && !hidden) {
+                          dock = Transform.translate(
+                            offset: Offset(
+                              0,
+                              96 * Curves.easeInCubic.transform(t),
+                            ),
+                            child: dock,
+                          );
+                        }
+                        return dock;
+                      },
+                    ),
+                    if (ListeningScope.maybeOf(context) case final listening?)
+                      Positioned.fill(
+                        child: AnimatedBuilder(
+                          animation: _searchExpansion,
+                          child: ListeningMiniDock(
+                            controller: listening,
+                            reduceMotion: widget.state.effectiveReduceMotion,
+                            initialCollapsed: false,
+                            initialYFraction: .92,
+                          ),
+                          builder: (context, child) {
+                            final t = _searchExpansion.value;
+                            final hidden = t >= 0.99;
+                            Widget mini = IgnorePointer(
+                              ignoring: _searchMounted,
+                              child: ExcludeSemantics(
+                                excluding: _searchMounted,
+                                child: Offstage(offstage: hidden, child: child),
+                              ),
+                            );
+                            if (t > 0.001 && !hidden) {
+                              mini = Transform.translate(
+                                offset: Offset(
+                                  0,
+                                  96 * Curves.easeInCubic.transform(t),
+                                ),
+                                child: mini,
+                              );
+                            }
+                            return mini;
+                          },
+                        ),
+                      ),
                   ],
                 ),
               ),
-              const Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                child: DockUnderlay(),
-              ),
-              AnimatedBuilder(
-                animation: _searchExpansion,
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      22 + MediaQuery.paddingOf(context).left,
-                      0,
-                      22 + MediaQuery.paddingOf(context).right,
-                      12 + MediaQuery.paddingOf(context).bottom,
-                    ),
-                    child: LibraryReflowPart(
-                      child: GlassDock(
-                        key: const ValueKey('liquid-dock'),
-                        selectedIndex: _visibleTabs.indexOf(_tab),
-                        reduceMotion: widget.state.reduceMotion,
-                        onSelected: (slot) => _selectTab(_visibleTabs[slot]),
-                        items: [
-                          for (final page in _visibleTabs) _dockItems[page],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                builder: (context, child) => IgnorePointer(
-                  ignoring: _searchMounted,
-                  child: ExcludeSemantics(
-                    excluding: _searchMounted,
-                    child: Opacity(
-                      opacity: 1 - _searchExpansion.value,
-                      child: child,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
+        );
+        },
       ),
     ),
   );
@@ -722,8 +739,9 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                   child: LiquidGlass(
                     key: const ValueKey('expanded-search-bar'),
                     radius: 24 - expansion,
-                    elevated: false,
-                    activation: wobble.abs() * .35,
+                    elevated: true,
+                    activation: (wobble.abs() * .42 + (1 - expansion) * .32)
+                        .clamp(0.0, 1.0),
                     touchPosition: .94,
                     child: SizedBox(
                       width: width,
@@ -780,7 +798,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                 size: 19,
                 color: _activeSearch.searchField == BookSearchField.all
                     ? null
-                    : Theme.of(context).colorScheme.primary,
+                    : ArchiveDesign.accentColor(Theme.of(context).brightness),
               ),
               onPressed: () => _chooseSearchField(anchor),
             ),
@@ -901,7 +919,7 @@ class DiscoverPage extends StatelessWidget {
       body = ContentNotice(
         icon: CupertinoIcons.wifi_exclamationmark,
         title: '书籍加载失败',
-        message: '检查网络后再试，已保存的书架与阅读记录仍保留。',
+        message: WenkuAccount.describeError(feed!.error!),
         onRetry: feed!.retry,
       );
     } else {
@@ -1100,8 +1118,8 @@ class FeedRefresh extends StatelessWidget {
       if (feed.refreshing)
         Positioned(
           top: MediaQuery.paddingOf(context).top + FrostedHeader.toolbarHeight,
-          left: 24,
-          right: 24,
+          left: math.max(24, MediaQuery.paddingOf(context).left + 16),
+          right: math.max(24, MediaQuery.paddingOf(context).right + 16),
           height: 64,
           child: IgnorePointer(
             child: ColoredBox(
@@ -1358,13 +1376,22 @@ class _ReaderLoaderPageState extends State<ReaderLoaderPage> {
 void openReadingHistory(
   BuildContext context,
   LibraryState state,
-  NovelRepository repository,
-) => unawaited(
+  NovelRepository repository, {
+  Object? iconHeroTag,
+}) => unawaited(
   pushNovelPage<void>(
     context,
     ReadingHistoryPage(
       state: state,
       repository: repository,
+      iconHeroTag: iconHeroTag,
+      onOpenWithCover: (pageContext, id, book, tag) => openDetail(
+        pageContext,
+        book,
+        state,
+        repository,
+        coverHeroTag: tag,
+      ),
       onOpen: (pageContext, id, book) => openDetail(
         pageContext,
         book ??
@@ -1392,79 +1419,153 @@ class NovelRow extends StatelessWidget {
     this.trailing,
     this.coverHeroTag,
     this.sourceLabel,
+    this.progress,
   });
   final Novel novel;
   final VoidCallback onTap;
   final Widget? trailing;
   final Object? coverHeroTag;
   final String? sourceLabel;
+  final double? progress;
 
   @override
-  Widget build(BuildContext context) => JellyTapSurface(
-    onTap: onTap,
-    child: Container(
-      padding: const EdgeInsets.symmetric(vertical: 13),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(color: Theme.of(context).dividerColor),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final accent = ArchiveDesign.accentColor(theme.brightness);
+    return JellyTapSurface(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: scheme.surface,
+          borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+          border: Border.all(
+            color: dark
+                ? Colors.white.withValues(alpha: .07)
+                : theme.dividerColor.withValues(alpha: .82),
+            width: .75,
+          ),
+          boxShadow: dark
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: .22),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ]
+              : [
+                  BoxShadow(
+                    color: const Color(0xFF181818).withValues(alpha: .032),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                  BoxShadow(
+                    color: const Color(0xFF181818).withValues(alpha: .018),
+                    blurRadius: 2,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
+        ),
+        child: Row(
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(ArchiveDesign.coverRadius),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: dark ? .32 : .11),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Stack(
+                children: [
+                  Semantics(
+                    label: novel.title,
+                    image: true,
+                    child: NovelCover(
+                      novel,
+                      width: 56,
+                      height: 76,
+                      heroTag: coverHeroTag,
+                    ),
+                  ),
+                  if (sourceLabel != null)
+                    Positioned(
+                      top: 3,
+                      right: 3,
+                      child: BookSourceBadge(sourceLabel!),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ArchiveCode(ArchiveDesign.fileCode(novel.id)),
+                  const SizedBox(height: 4),
+                  AppText(
+                    novel.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  AppText(
+                    novel.author,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  if (progress != null && progress! > 0) ...[
+                    const SizedBox(height: 7),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: SizedBox(
+                        height: 2.5,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ColoredBox(
+                              color: scheme.onSurface.withValues(alpha: .075),
+                            ),
+                            FractionallySizedBox(
+                              alignment: Alignment.centerLeft,
+                              widthFactor: progress!.clamp(.04, 1.0),
+                              child: ColoredBox(color: accent),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            trailing ??
+                Icon(
+                  CupertinoIcons.chevron_right,
+                  size: 15,
+                  color: scheme.onSurfaceVariant.withValues(alpha: .72),
+                ),
+          ],
         ),
       ),
-      child: Row(
-        children: [
-          Stack(
-            children: [
-              Semantics(
-                label: novel.title,
-                image: true,
-                child: NovelCover(
-                  novel,
-                  width: 56,
-                  height: 76,
-                  heroTag: coverHeroTag,
-                ),
-              ),
-              if (sourceLabel != null)
-                Positioned(
-                  top: 3,
-                  right: 3,
-                  child: BookSourceBadge(sourceLabel!),
-                ),
-            ],
-          ),
-          const SizedBox(width: 15),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ArchiveCode(ArchiveDesign.fileCode(novel.id)),
-                const SizedBox(height: 4),
-                AppText(
-                  novel.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
-                  ),
-                ),
-                const SizedBox(height: 7),
-                AppText(
-                  novel.author,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          trailing ?? const Icon(CupertinoIcons.chevron_right, size: 15),
-        ],
-      ),
-    ),
-  );
+    );
+  }
 }
 
 class ShelfPage extends StatefulWidget {
@@ -2049,52 +2150,69 @@ class _ShelfPageState extends State<ShelfPage>
     },
   );
 
-  Widget _row(BuildContext context, Novel book) => NovelRow(
-    key: ValueKey('shelf-book-${book.id}'),
-    novel: book,
-    sourceLabel: state.combinedShelf
-        ? bookshelfSource(book.id, _offline)
-        : null,
-    coverHeroTag: CoverHeroTag(this, book.id),
-    onTap: () => openDetail(
-      context,
-      book,
-      state,
-      widget.repository,
+  Widget _row(BuildContext context, Novel book) {
+    final total = book.chapters.isNotEmpty
+        ? book.chapters.length
+        : book.chapterCount;
+    final progress = !state.hasRead(book.id)
+        ? null
+        : state.finishedReading(book)
+        ? 1.0
+        : total > 0
+        ? ((state.chapterForNovel(book) + 1) / total).clamp(.04, 1.0)
+        : null;
+    return NovelRow(
+      key: ValueKey('shelf-book-${book.id}'),
+      novel: book,
+      progress: progress,
+      sourceLabel: state.combinedShelf
+          ? bookshelfSource(book.id, _offline)
+          : null,
       coverHeroTag: CoverHeroTag(this, book.id),
-      fromCache: _cacheOnly,
-    ),
-    trailing: SizedBox(
-      width: 74,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          GlassMenuAnchor(
-            child: Builder(
-              builder: (buttonContext) => GlassIconButton(
-                icon: CupertinoIcons.ellipsis,
-                label: '${book.title}书架操作',
-                onPressed: () => _bookMenu(buttonContext, book.id, book: book),
+      onTap: () => openDetail(
+        context,
+        book,
+        state,
+        widget.repository,
+        coverHeroTag: CoverHeroTag(this, book.id),
+        fromCache: _cacheOnly,
+      ),
+      trailing: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GlassMenuAnchor(
+              child: Builder(
+                builder: (buttonContext) => GlassIconButton(
+                  icon: CupertinoIcons.ellipsis,
+                  label: '${book.title}书架操作',
+                  onPressed: () =>
+                      _bookMenu(buttonContext, book.id, book: book),
+                ),
               ),
             ),
-          ),
-          AppText(
-            !state.hasRead(book.id)
-                ? '未读'
-                : state.finishedReading(book)
-                ? '已读完'
-                : (book.chapters.isNotEmpty || book.chapterCount > 0)
-                ? '${state.chapterForNovel(book) + 1}/${book.chapters.isNotEmpty ? book.chapters.length : book.chapterCount}'
-                : '第 ${state.chapterFor(book.id) + 1} 章',
-            style: TextStyle(
-              fontSize: 10,
-              color: Theme.of(context).colorScheme.primary,
+            AppText(
+              !state.hasRead(book.id)
+                  ? '未读'
+                  : state.finishedReading(book)
+                  ? '已读完'
+                  : (book.chapters.isNotEmpty || book.chapterCount > 0)
+                  ? '${state.chapterForNovel(book) + 1}/${book.chapters.isNotEmpty ? book.chapters.length : book.chapterCount}'
+                  : '第 ${state.chapterFor(book.id) + 1} 章',
+              style: TextStyle(
+                fontSize: 10,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: state.hasRead(book.id)
+                    ? ArchiveDesign.accentColor(Theme.of(context).brightness)
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Future<void> _libraryOptions() => showJellySheet<void>(
     context: context,
@@ -2158,6 +2276,7 @@ class _ShelfPageState extends State<ShelfPage>
           ),
           GlassMenuItem(
             order: 1,
+            destructive: state.contains(id),
             label: !state.contains(id)
                 ? '加入收藏书架'
                 : state.combinedShelf && _offline?.availableOffline(id) == true
@@ -2326,41 +2445,47 @@ class SettingsPage extends StatelessWidget {
     required String code,
     required IconData icon,
     required List<Widget> Function(BuildContext) options,
-  }) => FeatureEntry(
-    key: ValueKey('settings-$id-entry'),
-    title: title,
-    subtitle: subtitle,
-    icon: icon,
-    onTap: () => pushNovelPage<void>(
-      context,
-      ArchiveFeaturePage(
-        key: ValueKey('settings-$id-page'),
-        title: title,
-        code: code,
-        child: ActiveListenableBuilder(
-          listenable: state.settingsChanges,
-          builder: (context) => Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: ListView(
-                key: PageStorageKey('settings-$id'),
-                padding: featurePadding(context).add(
-                  EdgeInsets.only(
-                    left: MediaQuery.paddingOf(context).left,
-                    right: MediaQuery.paddingOf(context).right,
+  }) {
+    final heroTag = SharedHeroTag('settings', 'section', id);
+    return FeatureEntry(
+      key: ValueKey('settings-$id-entry'),
+      title: title,
+      subtitle: subtitle,
+      icon: icon,
+      iconHeroTag: heroTag,
+      onTap: () => pushNovelPage<void>(
+        context,
+        ArchiveFeaturePage(
+          key: ValueKey('settings-$id-page'),
+          title: title,
+          code: code,
+          heroIcon: icon,
+          iconHeroTag: heroTag,
+          child: ActiveListenableBuilder(
+            listenable: state.settingsChanges,
+            builder: (context) => Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: ListView(
+                  key: PageStorageKey('settings-$id'),
+                  padding: featurePadding(context).add(
+                    EdgeInsets.only(
+                      left: MediaQuery.paddingOf(context).left,
+                      right: MediaQuery.paddingOf(context).right,
+                    ),
                   ),
+                  children: options(context),
                 ),
-                children: options(context),
               ),
             ),
           ),
         ),
+        reduceMotion: state.reduceMotion,
+        slot: ('settings', id),
       ),
-      reduceMotion: state.reduceMotion,
-      slot: ('settings', id),
-    ),
-  );
+    );
+  }
 
   List<Widget> _usageOptions(BuildContext context) => [
     ContentPanel(
@@ -2515,6 +2640,11 @@ class SettingsPage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _GlassAppearancePreview(
+            blur: state.glassBlur,
+            opacity: state.glassOpacity,
+          ),
+          const SizedBox(height: 16),
           _glassSettingLabel(context, '模糊度', '${state.glassBlur.round()}'),
           AppControls.slider(
             context,
@@ -2523,7 +2653,14 @@ class SettingsPage extends StatelessWidget {
             min: 0,
             max: 24,
             divisions: 24,
-            onChanged: (value) => state.setGlassBlur(value, persist: false),
+            onChanged: (value) {
+              final next = value.round();
+              if (next != state.glassBlur.round() &&
+                  (next == 0 || next == 8 || next == 24)) {
+                unawaited(HapticFeedback.selectionClick());
+              }
+              unawaited(state.setGlassBlur(value, persist: false));
+            },
             onChangeEnd: state.setGlassBlur,
           ),
           const Divider(height: 22),
@@ -2539,7 +2676,14 @@ class SettingsPage extends StatelessWidget {
             min: 0,
             max: 1,
             divisions: 100,
-            onChanged: (value) => state.setGlassOpacity(value, persist: false),
+            onChanged: (value) {
+              final next = (value * 100).round();
+              if (next != (state.glassOpacity * 100).round() &&
+                  (next == 0 || next == 87 || next == 100)) {
+                unawaited(HapticFeedback.selectionClick());
+              }
+              unawaited(state.setGlassOpacity(value, persist: false));
+            },
             onChangeEnd: state.setGlassOpacity,
           ),
           GlassTextButton(
@@ -2560,10 +2704,13 @@ class SettingsPage extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Row(
               children: [
-                Icon(
-                  CupertinoIcons.circle_grid_3x3,
-                  color: Theme.of(context).colorScheme.primary,
-                  size: 21,
+                SharedElementHero.iconBadge(
+                  context,
+                  icon: CupertinoIcons.circle_grid_3x3,
+                  tag: null,
+                  size: 32,
+                  iconSize: 17,
+                  radius: ArchiveDesign.chipRadius,
                 ),
                 const SizedBox(width: 12),
                 const Expanded(
@@ -2596,17 +2743,24 @@ class SettingsPage extends StatelessWidget {
         LowPerformancePage(state: state),
         reduceMotion: state.reduceMotion,
       ),
-      child: const Row(
+      child: Row(
         children: [
-          Icon(CupertinoIcons.speedometer, size: 21),
-          SizedBox(width: 12),
-          Expanded(
+          SharedElementHero.iconBadge(
+            context,
+            icon: CupertinoIcons.speedometer,
+            tag: null,
+            size: 32,
+            iconSize: 17,
+            radius: ArchiveDesign.chipRadius,
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
             child: AppText(
               '低性能设备模式',
               style: TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
-          Icon(CupertinoIcons.chevron_right, size: 14),
+          const Icon(CupertinoIcons.chevron_right, size: 14),
         ],
       ),
     ),
@@ -2617,18 +2771,30 @@ class SettingsPage extends StatelessWidget {
       sectionHeader(context, '阅读记录', ''),
       const SizedBox(height: 14),
       ContentPanel(
-        onTap: () => openReadingHistory(context, state, source),
-        child: const Row(
+        onTap: () => openReadingHistory(
+          context,
+          state,
+          source,
+          iconHeroTag: const SharedHeroTag('settings', 'history'),
+        ),
+        child: Row(
           children: [
-            Icon(CupertinoIcons.clock, size: 21),
-            SizedBox(width: 12),
-            Expanded(
+            SharedElementHero.iconBadge(
+              context,
+              icon: CupertinoIcons.clock,
+              tag: const SharedHeroTag('settings', 'history'),
+              size: 32,
+              iconSize: 17,
+              radius: ArchiveDesign.chipRadius,
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
               child: AppText(
                 '阅读历史',
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
-            Icon(CupertinoIcons.chevron_right, size: 14),
+            const Icon(CupertinoIcons.chevron_right, size: 14),
           ],
         ),
       ),
@@ -2657,22 +2823,38 @@ class SettingsPage extends StatelessWidget {
           OfflineCachePage(
             repository: offline,
             reduceMotion: state.reduceMotion,
+            iconHeroTag: const SharedHeroTag('settings', 'offline-cache'),
+            onOpenWithCover: (pageContext, novel, tag) => openDetail(
+              pageContext,
+              novel,
+              state,
+              offline,
+              coverHeroTag: tag,
+              fromCache: true,
+            ),
             onOpen: (pageContext, novel) =>
                 openDetail(pageContext, novel, state, offline, fromCache: true),
           ),
           reduceMotion: state.reduceMotion,
         ),
-        child: const Row(
+        child: Row(
           children: [
-            Icon(CupertinoIcons.cloud_download, size: 21),
-            SizedBox(width: 12),
-            Expanded(
+            SharedElementHero.iconBadge(
+              context,
+              icon: CupertinoIcons.cloud_download,
+              tag: const SharedHeroTag('settings', 'offline-cache'),
+              size: 32,
+              iconSize: 17,
+              radius: ArchiveDesign.chipRadius,
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
               child: AppText(
                 '缓存管理',
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
-            Icon(CupertinoIcons.chevron_right, size: 14),
+            const Icon(CupertinoIcons.chevron_right, size: 14),
           ],
         ),
       ),
@@ -2687,17 +2869,24 @@ class SettingsPage extends StatelessWidget {
         LibraryBackupPage(state: state),
         reduceMotion: state.reduceMotion,
       ),
-      child: const Row(
+      child: Row(
         children: [
-          Icon(CupertinoIcons.folder, size: 21),
-          SizedBox(width: 12),
-          Expanded(
+          SharedElementHero.iconBadge(
+            context,
+            icon: CupertinoIcons.folder,
+            tag: null,
+            size: 32,
+            iconSize: 17,
+            radius: ArchiveDesign.chipRadius,
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
             child: AppText(
               '备份与恢复',
               style: TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
-          Icon(CupertinoIcons.chevron_right, size: 14),
+          const Icon(CupertinoIcons.chevron_right, size: 14),
         ],
       ),
     ),
@@ -2829,6 +3018,182 @@ class SettingsPage extends StatelessWidget {
     } catch (_) {
       if (context.mounted) showNovelFeedback(context, '设置保存失败，请重试');
     }
+  }
+}
+
+class _GlassAppearancePreview extends StatelessWidget {
+  const _GlassAppearancePreview({required this.blur, required this.opacity});
+
+  final double blur;
+  final double opacity;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final accent = ArchiveDesign.accentColor(scheme.brightness);
+    return ClipRRect(
+      key: const ValueKey('settings-glass-preview'),
+      borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+      child: SizedBox(
+        height: 112,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Macro-scale duotone split & bold geometric shapes centered
+            // directly behind the glass pill so high blur (`16..24`) and high
+            // opacity (`70%..100%`) remain clearly visible across the pill.
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: dark
+                          ? const Color(0xFF2C2118)
+                          : const Color(0xFFEAD7BF),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: dark
+                          ? const Color(0xFF1D2733)
+                          : const Color(0xFFD0DAE4),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Align(
+              alignment: const Alignment(-0.28, -0.15),
+              child: Container(
+                width: 78,
+                height: 78,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: accent.withValues(alpha: dark ? .82 : .72),
+                ),
+              ),
+            ),
+            Align(
+              alignment: const Alignment(0.32, 0.25),
+              child: Container(
+                width: 82,
+                height: 66,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  color: dark
+                      ? const Color(0xFF4F6B88).withValues(alpha: .85)
+                      : const Color(0xFF33495E).withValues(alpha: .68),
+                ),
+              ),
+            ),
+            // Medium-scale archival bookmark bars crossing the pill center
+            // so mid-range blur (`8..16`) diffuses smoothly step by step.
+            Center(
+              child: Transform.rotate(
+                angle: -.22,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 18,
+                      height: 140,
+                      decoration: BoxDecoration(
+                        color: dark
+                            ? const Color(0xFFF0E0CC).withValues(alpha: .62)
+                            : const Color(0xFF1E1D1B).withValues(alpha: .50),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                    ),
+                    const SizedBox(width: 24),
+                    Container(
+                      width: 14,
+                      height: 140,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: dark ? .78 : .66),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            // Fine-scale typography (`11pt`): responds immediately and
+            // delicately across the early blur range (`0..8`).
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppText(
+                      'ARCHIVE / OPTICAL REFRACTION · 01 02 03',
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
+                      style: TextStyle(
+                        fontSize: 11,
+                        letterSpacing: 1.5,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurface.withValues(
+                          alpha: dark ? .68 : .56,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    AppText(
+                      '轻小说文库 · 液态玻璃折射与透明度实时标尺',
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
+                      style: TextStyle(
+                        fontSize: 11,
+                        letterSpacing: 1.2,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface.withValues(
+                          alpha: dark ? .54 : .46,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Center(
+              child: LiquidGlass(
+                radius: 22,
+                elevated: true,
+                blur: blur,
+                tintOpacity: opacity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 11,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      CupertinoIcons.sparkles,
+                      size: 14,
+                      color: accent,
+                    ),
+                    const SizedBox(width: 7),
+                    AppText(
+                      dark ? '深烟液态玻璃预览' : '奶白液态玻璃预览',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -3127,6 +3492,9 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
     vsync: this,
     duration: NovelMotion.reveal,
   );
+  final ScrollController _scroll = ScrollController();
+  final ValueNotifier<double> _scrollOffset = ValueNotifier<double>(0);
+  final ValueNotifier<bool> _showHeaderTitle = ValueNotifier<bool>(false);
   Animation<double>? _routeAnimation;
   bool _introStarted = false;
   bool _contentStarted = false;
@@ -3137,6 +3505,22 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
   final Set<String> _expandedVolumes = {};
   final Set<String> _directoryVolumeKeys = {};
   int? _directoryBook;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final offset = _scroll.offset.clamp(0.0, 320.0);
+    if ((_scrollOffset.value - offset).abs() > .5) {
+      _scrollOffset.value = offset;
+    }
+    final show = _scroll.offset > 110;
+    if (_showHeaderTitle.value != show) _showHeaderTitle.value = show;
+  }
 
   List<({NovelVolume? volume, int? chapter})> _directory() {
     // Provisional cached chapters can predate volume metadata. Wait for the
@@ -3189,8 +3573,20 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
   bool get _reduceMotion =>
       state.reduceMotion || MediaQuery.disableAnimationsOf(context);
 
+  final _coverOriginKey = GlobalKey();
+
   void _viewCover() {
-    openNovelCoverImage(context, novel, reduceMotion: state.reduceMotion);
+    Rect? originRect;
+    final render = _coverOriginKey.currentContext?.findRenderObject();
+    if (render is RenderBox && render.hasSize) {
+      originRect = render.localToGlobal(Offset.zero) & render.size;
+    }
+    openNovelCoverImage(
+      context,
+      novel,
+      reduceMotion: state.reduceMotion,
+      originRect: originRect,
+    );
   }
 
   @override
@@ -3199,8 +3595,10 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
     final animation = ModalRoute.of(context)?.animation;
     if (_routeAnimation != animation) {
       _routeAnimation?.removeStatusListener(_routeChanged);
+      _routeAnimation?.removeListener(_routeTick);
       _routeAnimation = animation;
       animation?.addStatusListener(_routeChanged);
+      animation?.addListener(_routeTick);
     }
     if (_reduceMotion) {
       _intro.stop();
@@ -3216,6 +3614,20 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _startIntro();
       });
+    }
+  }
+
+  void _routeTick() {
+    if (!mounted || _introStarted || _reduceMotion) return;
+    final animation = _routeAnimation;
+    if (animation != null &&
+        animation.status == AnimationStatus.forward &&
+        animation.value >= .65) {
+      // Overlap title/author emergence with the final landing settle of the
+      // 1000ms cover flight so there is no dead pause when the cover arrives.
+      _introStarted = true;
+      if (isLoading) setState(() => _cacheSkeletonShown = true);
+      _intro.forward();
     }
   }
 
@@ -3258,6 +3670,11 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
   @override
   void dispose() {
     _routeAnimation?.removeStatusListener(_routeChanged);
+    _routeAnimation?.removeListener(_routeTick);
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    _scrollOffset.dispose();
+    _showHeaderTitle.dispose();
     _intro.dispose();
     _contentIntro.dispose();
     super.dispose();
@@ -3277,9 +3694,41 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
           header: _header(context),
           body: Stack(
             children: [
+              if (!_reduceMotion && PerformanceScope.of(context).blur)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: 320,
+                  child: IgnorePointer(
+                    child: RepaintBoundary(
+                      child: ValueListenableBuilder<double>(
+                        valueListenable: _scrollOffset,
+                        builder: (context, offset, child) =>
+                            Transform.translate(
+                              offset: Offset(
+                                0,
+                                -(offset * .18).clamp(0.0, 56.0).toDouble(),
+                              ),
+                              child: child,
+                            ),
+                        child: CoverAtmosphereBuilder(
+                          novel: transitionNovel ?? novel,
+                          builder: (context, accent) => CoverAmbientHalo(
+                            color: accent,
+                            center: const Alignment(-.25, -.35),
+                            radius: 1.05,
+                            strength: 1.0,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               Positioned.fill(
                 child: CustomScrollView(
                   key: PageStorageKey('detail-scroll-${novel.id}'),
+                  controller: _scroll,
                   slivers: [
                     SliverPadding(
                       padding: EdgeInsets.fromLTRB(
@@ -3300,18 +3749,43 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                                 children: [
                                   Semantics(
                                     button: novel.coverUrl != null,
-                                    label: '查看小说封面',
+                                    label: novel.coverUrl != null
+                                        ? '查看小说封面'
+                                        : '书籍封面',
                                     child: GestureDetector(
                                       key: const ValueKey('detail-view-cover'),
                                       onTap: novel.coverUrl == null
                                           ? null
                                           : _viewCover,
-                                      child: NovelCover(
-                                        transitionNovel ?? novel,
-                                        width: 118,
-                                        height: 166,
-                                        heroTag: coverHeroTag,
-                                        isDetailCover: true,
+                                      child: DecoratedBox(
+                                        key: _coverOriginKey,
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            ArchiveDesign.coverRadius,
+                                          ),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black.withValues(
+                                                alpha:
+                                                    Theme.of(
+                                                          context,
+                                                        ).brightness ==
+                                                        Brightness.dark
+                                                    ? .40
+                                                    : .14,
+                                              ),
+                                              blurRadius: 18,
+                                              offset: const Offset(0, 8),
+                                            ),
+                                          ],
+                                        ),
+                                        child: NovelCover(
+                                          transitionNovel ?? novel,
+                                          width: 118,
+                                          height: 166,
+                                          heroTag: coverHeroTag,
+                                          isDetailCover: true,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -3381,9 +3855,15 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                                                     label: '正在加载作者信息',
                                                   )
                                                 : Semantics(
-                                                    button: true,
+                                                    button: novel.author
+                                                        .trim()
+                                                        .isNotEmpty,
                                                     label:
-                                                        '查看${novel.author}的作品',
+                                                        novel.author
+                                                            .trim()
+                                                            .isNotEmpty
+                                                        ? '查看${novel.author}的作品'
+                                                        : null,
                                                     child: JellyTapSurface(
                                                       key: const ValueKey(
                                                         'detail-author-works',
@@ -3417,10 +3897,10 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                                                                 ),
                                                               ),
                                                             ),
-                                                      child: Padding(
-                                                        padding:
-                                                            const EdgeInsets.symmetric(
-                                                              vertical: 5,
+                                                      child: ConstrainedBox(
+                                                        constraints:
+                                                            const BoxConstraints(
+                                                              minHeight: 44,
                                                             ),
                                                         child: Row(
                                                           mainAxisSize:
@@ -3557,12 +4037,13 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                               if (isLoading) ...[
                                 const DetailSkeleton(),
                               ] else if (loadError != null) ...[
-                                const Center(child: AppText('书籍详情加载失败')),
-                                Center(
-                                  child: GlassTextButton(
-                                    onPressed: onRetry,
-                                    child: const AppText('重试'),
+                                ContentNotice(
+                                  icon: CupertinoIcons.exclamationmark_triangle,
+                                  title: '书籍详情加载失败',
+                                  message: WenkuAccount.describeError(
+                                    loadError!,
                                   ),
+                                  onRetry: onRetry,
                                 ),
                               ] else ...[
                                 RevealFromTop(
@@ -3610,32 +4091,50 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                                                 child: Semantics(
                                                   button: true,
                                                   label: '查看标签 $tag 的书籍',
-                                                  child: DecoratedBox(
-                                                    decoration: BoxDecoration(
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .onSurface
-                                                          .withValues(
-                                                            alpha: .055,
-                                                          ),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            7,
-                                                          ),
-                                                    ),
-                                                    child: Padding(
-                                                      padding:
-                                                          const EdgeInsets.symmetric(
-                                                            horizontal: 10,
-                                                            vertical: 6,
-                                                          ),
-                                                      child: AppText(
-                                                        tag,
-                                                        style: TextStyle(
-                                                          fontSize: 12,
+                                                  child: ConstrainedBox(
+                                                    constraints:
+                                                        const BoxConstraints(
+                                                          minHeight: 44,
+                                                        ),
+                                                    child: Center(
+                                                      widthFactor: 1,
+                                                      child: DecoratedBox(
+                                                        decoration: BoxDecoration(
                                                           color: Theme.of(context)
                                                               .colorScheme
-                                                              .onSurfaceVariant,
+                                                              .onSurface
+                                                              .withValues(
+                                                                alpha: .05,
+                                                              ),
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                ArchiveDesign
+                                                                    .chipRadius,
+                                                              ),
+                                                          border: Border.all(
+                                                            color: Theme.of(context)
+                                                                .dividerColor
+                                                                .withValues(
+                                                                  alpha: .75,
+                                                                ),
+                                                            width: .6,
+                                                          ),
+                                                        ),
+                                                        child: Padding(
+                                                          padding:
+                                                              const EdgeInsets.symmetric(
+                                                                horizontal: 10,
+                                                                vertical: 6,
+                                                              ),
+                                                          child: AppText(
+                                                            tag,
+                                                            style: TextStyle(
+                                                              fontSize: 12,
+                                                              color: Theme.of(context)
+                                                                  .colorScheme
+                                                                  .onSurfaceVariant,
+                                                            ),
+                                                          ),
                                                         ),
                                                       ),
                                                     ),
@@ -3764,6 +4263,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                         builder: (context, _) => GlassPillButton(
                           key: const ValueKey('detail-read-button'),
                           icon: CupertinoIcons.book,
+                          tone: GlassButtonTone.primary,
                           loading: isLoading,
                           label: _readLabel,
                           onPressed: isLoading
@@ -3830,11 +4330,11 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                 ),
               ),
               const SizedBox(width: 12),
-              Icon(
-                expanded
-                    ? CupertinoIcons.chevron_down
-                    : CupertinoIcons.chevron_right,
-                size: 14,
+              AnimatedRotation(
+                turns: expanded ? .25 : 0,
+                duration: _reduceMotion ? Duration.zero : NovelMotion.micro,
+                curve: Curves.easeOutCubic,
+                child: const Icon(CupertinoIcons.chevron_right, size: 14),
               ),
             ],
           ),
@@ -3843,49 +4343,76 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
     );
   }
 
-  Widget _chapterRow(BuildContext context, int index) => JellyTapSurface(
-    onTap: () => _openReader(context, index),
-    child: Container(
-      padding: const EdgeInsets.symmetric(vertical: 17),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(color: Theme.of(context).dividerColor),
+  Widget _chapterRow(BuildContext context, int index) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = ArchiveDesign.accentColor(scheme.brightness);
+    final isResume = index == _resumeChapter;
+    return JellyTapSurface(
+      onTap: () => _openReader(context, index),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 17),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(color: Theme.of(context).dividerColor),
+          ),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 36,
+              child: AppText(
+                (index + 1).toString().padLeft(2, '0'),
+                style: TextStyle(
+                  color: isResume ? accent : scheme.onSurfaceVariant,
+                  fontWeight: isResume ? FontWeight.w700 : FontWeight.w400,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+            Expanded(
+              child: AppText(
+                novel.chapters[index].title,
+                style: TextStyle(
+                  fontWeight: isResume ? FontWeight.w600 : FontWeight.w500,
+                  color: isResume ? accent : null,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+            if (isResume) ...[
+              const SizedBox(width: 8),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: ArchiveDesign.accentSoft(scheme.brightness),
+                  borderRadius: BorderRadius.circular(ArchiveDesign.chipRadius),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  child: AppText(
+                    '上次阅读',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: accent,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Icon(
+              CupertinoIcons.chevron_right,
+              size: 14,
+              color: isResume ? accent : null,
+            ),
+          ],
         ),
       ),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 36,
-            child: AppText(
-              (index + 1).toString().padLeft(2, '0'),
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 12,
-              ),
-            ),
-          ),
-          Expanded(
-            child: AppText(
-              novel.chapters[index].title,
-              style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
-            ),
-          ),
-          if (index == _resumeChapter) ...[
-            const SizedBox(width: 8),
-            AppText(
-              '上次阅读',
-              style: TextStyle(
-                fontSize: 10,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(width: 8),
-          ],
-          const Icon(CupertinoIcons.chevron_right, size: 14),
-        ],
-      ),
-    ),
-  );
+    );
+  }
 
   Widget _header(BuildContext context) => ArchiveHeaderBar(
     leading: GlassIconButton(
@@ -3895,9 +4422,22 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
         if (!LibraryWorkspace.close(context)) Navigator.pop(context);
       },
     ),
-    title: ArchiveRouteTitle(
-      title: '图书详情',
-      code: ArchiveDesign.fileCode(novel.id),
+    title: ValueListenableBuilder<bool>(
+      valueListenable: _showHeaderTitle,
+      builder: (context, showBookTitle, _) => AnimatedSwitcher(
+        duration: _reduceMotion ? Duration.zero : NovelMotion.micro,
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.centerLeft,
+          children: [...previous, ?current],
+        ),
+        child: ArchiveRouteTitle(
+          key: ValueKey(showBookTitle),
+          title: showBookTitle ? novel.title : '图书详情',
+          code: ArchiveDesign.fileCode(novel.id),
+        ),
+      ),
     ),
     actions: [
       if (!isLocalBook(novel.id) && repository is OfflineNovelRepository)
@@ -3944,23 +4484,32 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
       else
         AnimatedBuilder(
           animation: state,
-          builder: (context, child) => GlassIconButton(
-            icon: state.contains(novel.id)
-                ? CupertinoIcons.bookmark_fill
-                : CupertinoIcons.bookmark,
-            label: state.contains(novel.id) ? '移出书架' : '加入书架',
-            onPressed: () async {
-              if (_shelfChanging) return;
-              _shelfChanging = true;
-              try {
-                await state.toggleShelf(novel.id, novel: novel);
-              } catch (_) {
-                if (context.mounted) showNovelFeedback(context, '书架操作保存失败，请重试');
-              } finally {
-                _shelfChanging = false;
-              }
-            },
-          ),
+          builder: (context, child) {
+            final saved = state.contains(novel.id);
+            final accent = ArchiveDesign.accentColor(
+              Theme.of(context).brightness,
+            );
+            return GlassIconButton(
+              icon: saved
+                  ? CupertinoIcons.bookmark_fill
+                  : CupertinoIcons.bookmark,
+              color: saved ? accent : null,
+              label: saved ? '移出书架' : '加入书架',
+              onPressed: () async {
+                if (_shelfChanging) return;
+                _shelfChanging = true;
+                try {
+                  await state.toggleShelf(novel.id, novel: novel);
+                } catch (_) {
+                  if (context.mounted) {
+                    showNovelFeedback(context, '书架操作保存失败，请重试');
+                  }
+                } finally {
+                  _shelfChanging = false;
+                }
+              },
+            );
+          },
         ),
     ],
   );
@@ -4066,7 +4615,6 @@ class _ReaderPageState extends State<ReaderPage>
   final _contentLoads = <int, Future<ReaderContent>>{};
   bool _boundaryQueued = false, _scrollGesture = false;
   double _edgeDrag = 0;
-  int _scrollDirection = 0;
   ListeningController? _listening;
   (int, int, int, int)? _listeningTarget;
   String? _listeningError;
@@ -4252,7 +4800,7 @@ class _ReaderPageState extends State<ReaderPage>
     _chrome = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 280),
-      reverseDuration: NovelMotion.exit,
+      reverseDuration: const Duration(milliseconds: 210),
       value: _chromeTarget ? 1 : 0,
     );
     WidgetsBinding.instance.addObserver(this);
@@ -4611,6 +5159,7 @@ class _ReaderPageState extends State<ReaderPage>
     _restoring = false;
     _restoreTicket++;
     setState(() {
+      _autoPaused = false;
       _chapter = index;
       _content = _loadContent();
     });
@@ -5142,22 +5691,35 @@ class _ReaderPageState extends State<ReaderPage>
     TextStyle style, {
     bool fullPage = false,
     bool sizedImage = false,
+    bool allowHero = true,
   }) {
     final url = readerIllustrationUrl(paragraphs[index]);
     if (url != null) {
+      var occurrenceIndex = 0;
+      for (var i = 0; i < index; i++) {
+        if (readerIllustrationUrl(paragraphs[i]) != null) {
+          occurrenceIndex++;
+        }
+      }
       final image = ReaderIllustration(
         url: url,
         fitPage: fullPage,
         localLayout: LocalImageLayout.fromParagraph(paragraphs[index]),
         fontSize: MediaQuery.textScalerOf(context).scale(style.fontSize ?? 19),
         sizedFrame: sizedImage,
+        heroTag: allowHero
+            ? SharedHeroTag(this, 'reader-illustration', (occurrenceIndex, url))
+            : null,
         onOpen: () => pushNovelPage<void>(
           context,
           ReaderIllustrationGallery(
             urls: _currentContent!.illustrations,
             initialUrl: url,
+            initialIndex: occurrenceIndex,
+            indexedHeroTagBuilder: (i, target) =>
+                SharedHeroTag(this, 'reader-illustration', (i, target)),
           ),
-          reduceMotion: widget.state.reduceMotion,
+          reduceMotion: widget.state.effectiveReduceMotion,
         ),
       );
       final placement = _currentContent?.placementIds[index];
@@ -5613,7 +6175,8 @@ class _ReaderPageState extends State<ReaderPage>
                   fragment: fragment,
                   index: index,
                   count: page.fragments.length,
-                  previousBuilder: (old) => _horizontalFragment(old, style),
+                  previousBuilder: (old) =>
+                      _horizontalFragment(old, style, allowHero: false),
                   child: _horizontalFragment(fragment, style),
                 ),
               ),
@@ -5626,7 +6189,11 @@ class _ReaderPageState extends State<ReaderPage>
                       fragment: fragment,
                       index: index,
                       count: previous.length,
-                      child: _horizontalFragment(fragment, style),
+                      child: _horizontalFragment(
+                        fragment,
+                        style,
+                        allowHero: false,
+                      ),
                     ),
                   ),
           ],
@@ -5635,8 +6202,11 @@ class _ReaderPageState extends State<ReaderPage>
     );
   }
 
-  Widget _horizontalFragment(ReaderPageFragment fragment, TextStyle style) =>
-      ValueListenableBuilder<int?>(
+  Widget _horizontalFragment(
+    ReaderPageFragment fragment,
+    TextStyle style, {
+    bool allowHero = true,
+  }) => ValueListenableBuilder<int?>(
         valueListenable: _bookmarkLanding,
         child: Builder(
           builder: (context) {
@@ -5646,6 +6216,7 @@ class _ReaderPageState extends State<ReaderPage>
                 fragment.paragraph,
                 style,
                 sizedImage: true,
+                allowHero: allowHero,
               );
             }
             final text = ReaderSelectionFragment(
@@ -6125,7 +6696,36 @@ class _ReaderPageState extends State<ReaderPage>
     if (_exitRequestedAt == null ||
         now.difference(_exitRequestedAt!) > const Duration(seconds: 2)) {
       _exitRequestedAt = now;
-      showNovelFeedback(context, '再滑动一次退出阅读', headerVisibility: _chrome);
+      unawaited(HapticFeedback.lightImpact());
+      // Arm PopScope so the second Android edge swipe within the notice window
+      // immediately receives live 1:1 Predictive Back preview instead of being
+      // blocked by PopScope(canPop: false).
+      setState(() => _allowExit = true);
+      showNovelFeedback(
+        context,
+        '再滑动一次退出阅读',
+        duration: const Duration(seconds: 2),
+        headerVisibility: _chrome,
+        onDismissed: () {
+          if (!mounted) return;
+          final route = ModalRoute.of(context);
+          if (route?.popGestureInProgress == true) {
+            void check() {
+              if (!mounted || route?.isCurrent == false) return;
+              if (route?.popGestureInProgress == true) {
+                WidgetsBinding.instance.addPostFrameCallback((_) => check());
+                return;
+              }
+              _exitRequestedAt = null;
+              if (_allowExit) setState(() => _allowExit = false);
+            }
+            WidgetsBinding.instance.addPostFrameCallback((_) => check());
+            return;
+          }
+          _exitRequestedAt = null;
+          if (_allowExit) setState(() => _allowExit = false);
+        },
+      );
       return;
     }
     dismissNovelFeedback(context);
@@ -6135,8 +6735,9 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   void _cancelExitRequest() {
-    if (_exitRequestedAt == null) return;
+    if (_exitRequestedAt == null && !_allowExit) return;
     _exitRequestedAt = null;
+    if (_allowExit && mounted) setState(() => _allowExit = false);
     dismissNovelFeedback(context);
   }
 
@@ -6207,7 +6808,11 @@ class _ReaderPageState extends State<ReaderPage>
     return PopScope<void>(
       canPop: _allowExit,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _requestExit();
+        if (didPop) {
+          dismissNovelFeedback(context);
+        } else {
+          _requestExit();
+        }
       },
       child: ReaderAppearance(
         state: widget.state,
@@ -6357,7 +6962,7 @@ class _ReaderPageState extends State<ReaderPage>
                             onPressed: _bookDetails,
                           ),
                         ],
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 8),
                         GlassIconButton(
                           key: const ValueKey('reader-settings-entry'),
                           icon: CupertinoIcons.textformat_size,
@@ -6464,6 +7069,16 @@ class _ReaderPageState extends State<ReaderPage>
                   reduceMotion: widget.state.reduceMotion,
                   onEnable: _enableListeningFollow,
                 ),
+              ),
+            ),
+          if (_listening != null)
+            Positioned.fill(
+              child: ListeningMiniDock(
+                controller: _listening!,
+                reduceMotion: widget.state.reduceMotion,
+                initialCollapsed: true,
+                initialYFraction: .68,
+                onOpenPanel: _listen,
               ),
             ),
           if (_hideSystemStatus)
@@ -6597,7 +7212,6 @@ class _ReaderPageState extends State<ReaderPage>
                               _cancelExitRequest();
                               _scrollGesture = true;
                               _edgeDrag = 0;
-                              _scrollDirection = 0;
                               _stopAutoScroll();
                               _suspendListeningFollow(userDrag: true);
                               _clearBookmarkLanding();
@@ -6605,12 +7219,6 @@ class _ReaderPageState extends State<ReaderPage>
                               _restorePending = null;
                               _restoring = false;
                               _revealChapter();
-                            }
-                          } else if (notification is ScrollUpdateNotification &&
-                              _scrollGesture) {
-                            final delta = notification.scrollDelta ?? 0;
-                            if (delta.abs() > .1) {
-                              _scrollDirection = delta.sign.toInt();
                             }
                           } else if (notification is OverscrollNotification &&
                               notification.dragDetails != null &&
@@ -6624,11 +7232,6 @@ class _ReaderPageState extends State<ReaderPage>
                             // inside its input callback. Do no anchor/storage work in
                             // that callback; save only after genuine, stable idle.
                             _saveWhenIdle();
-                            if (_scrollGesture &&
-                                _scrollDirection > 0 &&
-                                notification.metrics.extentAfter <= .5) {
-                              _continueChapter(1);
-                            }
                             _scrollGesture = false;
                           }
                         }
@@ -6719,16 +7322,28 @@ class _ReaderPageState extends State<ReaderPage>
                               ),
                               if (failed)
                                 SliverToBoxAdapter(
-                                  child: Column(
-                                    children: [
-                                      const AppText('章节加载失败'),
-                                      GlassTextButton(
-                                        onPressed: () => setState(() {
-                                          _content = _loadContent();
-                                        }),
-                                        child: const AppText('重试'),
-                                      ),
-                                    ],
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 24,
+                                      vertical: 32,
+                                    ),
+                                    child: ContentNotice(
+                                      icon:
+                                          CupertinoIcons.exclamationmark_triangle,
+                                      title: '章节加载失败',
+                                      message:
+                                          (snapshot.error ??
+                                                  snapshot.data?.error) !=
+                                              null
+                                          ? WenkuAccount.describeError(
+                                              (snapshot.error ??
+                                                  snapshot.data?.error)!,
+                                            )
+                                          : '请检查网络连接后重试',
+                                      onRetry: () => setState(() {
+                                        _content = _loadContent();
+                                      }),
+                                    ),
                                   ),
                                 )
                               else if (!ready)
@@ -6977,6 +7592,7 @@ class _ReaderPageState extends State<ReaderPage>
                   chapter: _chapter,
                   paragraph: position?.paragraphIndex ?? 0,
                   embedded: true,
+                  reduceMotion: widget.state.reduceMotion,
                 ),
           onPreferencesChanged: _applyReaderPreferences,
           onIllustrations: isLocalBook(widget.novel.id)

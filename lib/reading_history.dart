@@ -13,10 +13,20 @@ class ReadingHistoryPage extends StatefulWidget {
     required this.state,
     required this.repository,
     required this.onOpen,
+    this.onOpenWithCover,
+    this.iconHeroTag,
   });
   final LibraryState state;
   final NovelRepository repository;
   final void Function(BuildContext context, int id, Novel? novel) onOpen;
+  final void Function(
+    BuildContext context,
+    int id,
+    Novel novel,
+    Object coverHeroTag,
+  )?
+  onOpenWithCover;
+  final Object? iconHeroTag;
 
   @override
   State<ReadingHistoryPage> createState() => _ReadingHistoryPageState();
@@ -62,9 +72,14 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
             label: '返回',
             onPressed: () => Navigator.pop(context),
           ),
-          title: const ArchiveRouteTitle(
+          title: ArchiveRouteTitle(
             title: '阅读历史',
             code: 'ARCHIVE / READING LOG',
+            leadingBadge: SharedElementHero.iconBadge(
+              context,
+              icon: CupertinoIcons.clock,
+              tag: widget.iconHeroTag,
+            ),
           ),
           actions: [
             GlassMenuAnchor(
@@ -161,13 +176,26 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
     final chapter = novel == null
         ? widget.state.chapterFor(id)
         : widget.state.chapterForNovel(novel);
+    final coverTag = novel == null ? null : CoverHeroTag(this, id);
     return Padding(
       key: ValueKey('history-book-$id'),
       padding: const EdgeInsets.only(bottom: 12),
       child: ContentPanel(
-        onTap: () => widget.onOpen(context, id, novel),
+        onTap: () {
+          if (novel != null &&
+              coverTag != null &&
+              widget.onOpenWithCover != null) {
+            widget.onOpenWithCover!(context, id, novel, coverTag);
+          } else {
+            widget.onOpen(context, id, novel);
+          }
+        },
         child: Row(
           children: [
+            if (novel != null) ...[
+              NovelCover(novel, width: 44, height: 62, heroTag: coverTag),
+              const SizedBox(width: 14),
+            ],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

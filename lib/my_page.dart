@@ -27,7 +27,7 @@ class MyPage extends StatelessWidget {
 
   Widget buildHeader(BuildContext context) => const Align(
     alignment: Alignment.centerLeft,
-    child: ArchiveMasthead(title: '我的', code: '04 / PERSONAL ARCHIVE'),
+    child: ArchiveMasthead(title: '我的', code: '04 / READER PROFILE'),
   );
 
   @override
@@ -65,54 +65,77 @@ class MyPage extends StatelessWidget {
                               account: account,
                               state: state,
                               repository: repository,
+                              avatarHeroTag: const SharedHeroTag(
+                                'my',
+                                'account-avatar',
+                              ),
                             ),
                             reduceMotion: state.reduceMotion,
                           ),
                     child: Row(
                       children: [
-                        ClipRRect(
+                        SharedElementHero(
+                          tag: const SharedHeroTag('my', 'account-avatar'),
+                          fitDuringFlight: true,
                           borderRadius: BorderRadius.circular(16),
-                          child: account?.authenticated == true
-                              ? SizedBox(
-                                  width: 56,
-                                  height: 56,
-                                  child: account?.avatar == null
-                                      ? const Icon(
-                                          CupertinoIcons.person_crop_circle,
-                                          size: 40,
-                                        )
-                                      : Image.memory(
-                                          account!.avatar!,
-                                          fit: BoxFit.cover,
-                                          cacheWidth:
-                                              (56 *
-                                                      MediaQuery.devicePixelRatioOf(
-                                                        context,
-                                                      ))
-                                                  .ceil(),
-                                          errorBuilder: (_, _, _) => const Icon(
-                                            CupertinoIcons.person_crop_circle,
-                                            size: 40,
-                                          ),
-                                        ),
-                                )
-                              : Image.asset(
-                                  'assets/branding/app-icon.png',
-                                  width: 56,
-                                  height: 56,
-                                  cacheWidth:
-                                      (56 *
-                                              MediaQuery.devicePixelRatioOf(
-                                                context,
-                                              ))
-                                          .ceil(),
-                                  cacheHeight:
-                                      (56 *
-                                              MediaQuery.devicePixelRatioOf(
-                                                context,
-                                              ))
-                                          .ceil(),
-                                ),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .outlineVariant
+                                    .withValues(alpha: 0.72),
+                              ),
+                            ),
+                            position: DecorationPosition.foreground,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: account?.authenticated == true
+                                  ? SizedBox(
+                                      width: 56,
+                                      height: 56,
+                                      child: account?.avatar == null
+                                          ? const Icon(
+                                              CupertinoIcons.person_crop_circle,
+                                              size: 40,
+                                            )
+                                          : Image.memory(
+                                              account!.avatar!,
+                                              fit: BoxFit.cover,
+                                              cacheWidth:
+                                                  (56 *
+                                                          MediaQuery.devicePixelRatioOf(
+                                                            context,
+                                                          ))
+                                                      .ceil(),
+                                              errorBuilder: (_, _, _) =>
+                                                  const Icon(
+                                                    CupertinoIcons
+                                                        .person_crop_circle,
+                                                    size: 40,
+                                                  ),
+                                            ),
+                                    )
+                                  : Image.asset(
+                                      'assets/branding/app-icon.png',
+                                      width: 56,
+                                      height: 56,
+                                      cacheWidth:
+                                          (56 *
+                                                  MediaQuery.devicePixelRatioOf(
+                                                    context,
+                                                  ))
+                                              .ceil(),
+                                      cacheHeight:
+                                          (56 *
+                                                  MediaQuery.devicePixelRatioOf(
+                                                    context,
+                                                  ))
+                                              .ceil(),
+                                    ),
+                            ),
+                          ),
                         ),
                         const SizedBox(width: 16),
                         Expanded(
@@ -146,22 +169,34 @@ class MyPage extends StatelessWidget {
                                 style: TextStyle(
                                   fontSize: 12,
                                   height: 1.6,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
+                                  color: features?.shelfSync?.error != null &&
+                                          account?.authenticated == true &&
+                                          profile != null
+                                      ? Theme.of(context).colorScheme.error
+                                      : Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        const Icon(CupertinoIcons.chevron_right, size: 14),
+                        if (account != null) ...[
+                          const SizedBox(width: 8),
+                          Icon(
+                            CupertinoIcons.chevron_right,
+                            size: 14,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
+                          ),
+                        ],
                       ],
                     ),
                   );
                 },
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
               ActiveListenableBuilder(
                 listenable: state.bookmarkChanges,
                 builder: (context) {
@@ -175,26 +210,35 @@ class MyPage extends StatelessWidget {
                     key: const ValueKey('my-bookmarks'),
                     title: '书签',
                     subtitle: count == 0 ? '收藏喜欢的句子与阅读位置' : '$count 条书签与摘录',
+                    badge: count > 0 ? '$count' : null,
                     icon: CupertinoIcons.bookmark,
+                    iconHeroTag: const SharedHeroTag('my', 'bookmarks'),
                     onTap: () => pushNovelPage<void>(
                       context,
-                      BookmarkLibraryPage(state: state, repository: repository),
+                      BookmarkLibraryPage(
+                        state: state,
+                        repository: repository,
+                        iconHeroTag: const SharedHeroTag('my', 'bookmarks'),
+                      ),
                       reduceMotion: state.reduceMotion,
                     ),
                   );
                 },
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
               FeatureEntry(
                 key: const ValueKey('my-settings'),
                 title: '设置',
                 subtitle: '阅读、外观、性能与本地数据',
                 icon: CupertinoIcons.settings,
+                iconHeroTag: const SharedHeroTag('my', 'settings'),
                 onTap: () => pushNovelPage<void>(
                   context,
                   ArchiveFeaturePage(
                     title: '设置',
                     code: 'SYSTEM / PREFERENCES',
+                    heroIcon: CupertinoIcons.settings,
+                    iconHeroTag: const SharedHeroTag('my', 'settings'),
                     child: SettingsPage(
                       state: state,
                       repository: repository,
@@ -204,16 +248,21 @@ class MyPage extends StatelessWidget {
                   reduceMotion: state.reduceMotion,
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
               FeatureEntry(
                 key: const ValueKey('my-about'),
                 title: '关于',
                 subtitle:
                     '版本 ${updates?.installed?.version ?? currentAppVersion}${updates?.available == true ? ' · 有新版本' : ''}',
+                badge: updates?.available == true ? '新版本' : null,
                 icon: CupertinoIcons.info_circle,
+                iconHeroTag: const SharedHeroTag('my', 'about'),
                 onTap: () => pushNovelPage<void>(
                   context,
-                  AppUpdatePage(updates: updates),
+                  AppUpdatePage(
+                    updates: updates,
+                    iconHeroTag: const SharedHeroTag('my', 'about'),
+                  ),
                   reduceMotion: state.reduceMotion,
                 ),
               ),

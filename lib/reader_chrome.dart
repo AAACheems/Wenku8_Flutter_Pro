@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show Theme;
 
 import 'app_ui.dart';
 import 'native_effects.dart' show NativeGlassGroup;
@@ -34,7 +35,7 @@ class ReaderEdgeBlur extends StatelessWidget {
     return AnimatedBuilder(
       animation: animation,
       builder: (context, _) {
-        final strength = Curves.easeInOut.transform(animation.value);
+        final strength = NovelMotion.progress(animation).clamp(0.0, 1.0);
         if (strength == 0) return const SizedBox.shrink();
         return IgnorePointer(
           child: Stack(
@@ -45,9 +46,34 @@ class ReaderEdgeBlur extends StatelessWidget {
                   left: 0,
                   right: 0,
                   height: topHeight,
-                  child: ProgressiveBlur(
-                    maxSigma: blur * strength,
-                    plateauHeight: top,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ProgressiveBlur(
+                        maxSigma: blur * strength,
+                        plateauHeight: top,
+                      ),
+                      // Adaptive paper-mist veil ensures the reader header title
+                      // maintains crisp legibility over dense text even when
+                      // user blur is dialed low in light reading themes.
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            stops: const [0.0, 0.56, 1.0],
+                            colors: [
+                              Theme.of(context).scaffoldBackgroundColor
+                                  .withValues(alpha: 0.80 * strength),
+                              Theme.of(context).scaffoldBackgroundColor
+                                  .withValues(alpha: 0.44 * strength),
+                              Theme.of(context).scaffoldBackgroundColor
+                                  .withValues(alpha: 0.0),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               if (blurBottom)
@@ -59,7 +85,7 @@ class ReaderEdgeBlur extends StatelessWidget {
                       MediaQuery.viewPaddingOf(context).bottom +
                       (compact ? 32 : 52),
                   child: ProgressiveBlur(
-                    maxSigma: math.min(3, blur * .16) * strength,
+                    maxSigma: math.min(4.2, blur * .22) * strength,
                     plateauHeight: MediaQuery.viewPaddingOf(context).bottom,
                     fromBottom: true,
                   ),
@@ -104,7 +130,7 @@ class ReaderChromeLayer extends StatelessWidget {
               child: FractionalTranslation(
                 translation:
                     slide *
-                    (1 - Curves.easeOutCubic.transform(animation.value)),
+                    (1 - NovelMotion.progress(animation).clamp(0.0, 1.0)),
                 child: Padding(padding: paintPadding, child: child),
               ),
             ),
@@ -176,12 +202,16 @@ class _ReaderFollowDockState extends State<ReaderFollowDock>
         child: GlassTextButton(
           key: const ValueKey('reader-enable-follow'),
           onPressed: widget.onEnable,
-          child: const Row(
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(CupertinoIcons.location_fill, size: 17),
-              SizedBox(width: 8),
-              AppText('开启跟随'),
+              Icon(
+                CupertinoIcons.location_fill,
+                size: 17,
+                color: ArchiveDesign.accentColor(Theme.of(context).brightness),
+              ),
+              const SizedBox(width: 8),
+              const AppText('开启跟随'),
             ],
           ),
         ),

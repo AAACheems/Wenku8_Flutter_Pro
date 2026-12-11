@@ -182,9 +182,12 @@ class ReaderTools extends StatefulWidget {
 class _ReaderToolsState extends State<ReaderTools> {
   late String _tab =
       widget.initialTab ?? (widget.initialBookmarks ? 'bookmarks' : 'layout');
+  int _tabDirection = 1;
+  static const _tabOrder = ['layout', 'behavior', 'bookmarks', 'listening'];
   bool _adding = false;
   bool _added = false;
   String? _addedId;
+  ReaderBookmark? _removedMark;
   String? _storageError;
   Key? _activeAdjustment;
   String _marginEdge = '左右';
@@ -250,6 +253,7 @@ class _ReaderToolsState extends State<ReaderTools> {
     setState(() {
       _adding = true;
       _storageError = null;
+      _removedMark = null;
     });
     try {
       final mark = await widget.onAddBookmark();
@@ -271,7 +275,12 @@ class _ReaderToolsState extends State<ReaderTools> {
     setState(() => _storageError = null);
     try {
       await widget.state.removeBookmark(widget.novel.id, mark.id);
-      if (mounted && mark.id == _addedId) setState(() => _added = false);
+      if (mounted) {
+        setState(() {
+          _removedMark = mark;
+          if (mark.id == _addedId) _added = false;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _storageError = '书签删除失败，请重试');
     }
@@ -283,21 +292,50 @@ class _ReaderToolsState extends State<ReaderTools> {
       // In landscape/keyboard + large text, scrolling only the body can leave a
       // zero-height viewport below the title/tabs. Let the entire panel scroll.
       final compact = constraints.maxHeight < 260;
+      final reduceMotion =
+          widget.state.effectiveReduceMotion ||
+          MediaQuery.disableAnimationsOf(context);
       Widget body() {
-        if (_tab == 'bookmarks') return _bookmarks(context);
-        if (_tab == 'listening' && widget.listeningBuilder != null) {
-          return widget.listeningBuilder!(context);
+        final Widget content;
+        if (_tab == 'bookmarks') {
+          content = _bookmarks(context);
+        } else if (_tab == 'listening' && widget.listeningBuilder != null) {
+          content = widget.listeningBuilder!(context);
+        } else {
+          final inner = _tab == 'layout'
+              ? _layout(context)
+              : _behavior(context);
+          content = compact
+              ? inner
+              : SingleChildScrollView(
+                  key: const ValueKey('reader-settings-scroll'),
+                  primary: false,
+                  child: inner,
+                );
         }
-        final content = _tab == 'layout'
-            ? _layout(context)
-            : _behavior(context);
-        return compact
-            ? content
-            : SingleChildScrollView(
-                key: const ValueKey('reader-settings-scroll'),
-                primary: false,
-                child: content,
-              );
+        // ClipRect + complementary full-width horizontal slide avoids wrapping
+        // live LiquidGlass controls in a FadeTransition/OpacityLayer while
+        // keeping incoming and outgoing tabs strictly non-overlapping.
+        return ClipRect(
+          child: AnimatedSwitcher(
+            duration: reduceMotion ? Duration.zero : NovelMotion.micro,
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) {
+              if (reduceMotion) return child;
+              final incoming = child.key == ValueKey(_tab);
+              final slide = Tween<Offset>(
+                begin: Offset(
+                  incoming ? _tabDirection.toDouble() : -_tabDirection.toDouble(),
+                  0,
+                ),
+                end: Offset.zero,
+              ).animate(animation);
+              return SlideTransition(position: slide, child: child);
+            },
+            child: KeyedSubtree(key: ValueKey(_tab), child: content),
+          ),
+        );
       }
 
       final contents = Column(
@@ -341,7 +379,14 @@ class _ReaderToolsState extends State<ReaderTools> {
                     'listening': const AppText('听书'),
                 },
                 onValueChanged: (tab) {
-                  if (tab != null) setState(() => _tab = tab);
+                  if (tab != null && tab != _tab) {
+                    final prevIdx = _tabOrder.indexOf(_tab);
+                    final nextIdx = _tabOrder.indexOf(tab);
+                    setState(() {
+                      _tabDirection = nextIdx >= prevIdx ? 1 : -1;
+                      _tab = tab;
+                    });
+                  }
                 },
               ),
             ),
@@ -386,9 +431,13 @@ class _ReaderToolsState extends State<ReaderTools> {
                   expanded:
                       widget.state.readerPreferences.mode ==
                       ReaderMode.vertical,
-                  child: const AppText(
+                  child: AppText(
                     '文字由上往下，列由右往左；向右滑动翻到下一页。',
-                    style: TextStyle(fontSize: 12, height: 1.6),
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.55,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
                 AnimatedOptionSection(
@@ -412,6 +461,13 @@ class _ReaderToolsState extends State<ReaderTools> {
                   name: 'reader-paper',
                   label: '阅读配色',
                   value: widget.state.readerPreferences.paper,
+                  appDark: switch (widget.state.theme) {
+                    ThemeMode.dark => true,
+                    ThemeMode.light => false,
+                    ThemeMode.system =>
+                      MediaQuery.platformBrightnessOf(context) ==
+                          Brightness.dark,
+                  },
                   options: {
                     for (final paper in ReaderPaper.values) paper: paper.label,
                   },
@@ -608,6 +664,7 @@ class _ReaderToolsState extends State<ReaderTools> {
                   children: [
                     GlassTextButton(
                       key: const ValueKey('reader-add-bookmark'),
+                      tone: GlassButtonTone.primary,
                       onPressed: widget.position == null || _adding
                           ? null
                           : _add,
@@ -619,6 +676,55 @@ class _ReaderToolsState extends State<ReaderTools> {
                             : '添加当前位置书签',
                       ),
                     ),
+                    if (_removedMark case final undo?)
+                      Container(
+                        key: const ValueKey('reader-bookmark-undo'),
+                        margin: const EdgeInsets.only(top: 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.onSurface.withValues(alpha: .06),
+                          borderRadius: BorderRadius.circular(
+                            ArchiveDesign.panelRadius,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: AppText(
+                                '已删除书签 · ${undo.chapterTitle}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            GlassTextButton(
+                              onPressed: () async {
+                                final restored = await widget.state.addBookmark(
+                                  novel: widget.novel,
+                                  position: undo.position,
+                                  quote: undo.quote,
+                                );
+                                if (mounted) {
+                                  setState(() {
+                                    if (restored != null) _removedMark = null;
+                                  });
+                                }
+                              },
+                              child: const AppText('撤销'),
+                            ),
+                          ],
+                        ),
+                      ),
                     const SizedBox(height: 8),
                     AppText(
                       widget.position == null
@@ -725,6 +831,7 @@ class _ReaderToolsState extends State<ReaderTools> {
                         ),
                         GlassIconButton(
                           icon: CupertinoIcons.trash,
+                          tone: GlassButtonTone.destructive,
                           label: '删除书签 ${mark.id}',
                           onPressed: () => _remove(mark),
                         ),
@@ -744,11 +851,20 @@ class _ReaderToolsState extends State<ReaderTools> {
     String title,
     bool value,
     ValueChanged<bool> changed,
-  ) => Row(
-    children: [
-      Expanded(child: AppText(title)),
-      AppControls.toggle(context, value: value, onChanged: changed),
-    ],
+  ) => MergeSemantics(
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => changed(!value),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(
+          children: [
+            Expanded(child: AppText(title)),
+            AppControls.toggle(context, value: value, onChanged: changed),
+          ],
+        ),
+      ),
+    ),
   );
 
   Widget _behavior(BuildContext context) => AnimatedBuilder(
@@ -875,6 +991,7 @@ class _ReaderToolsState extends State<ReaderTools> {
                   ),
                   GlassTextButton(
                     key: const ValueKey('reader-auto-scroll-start'),
+                    tone: GlassButtonTone.primary,
                     onPressed: widget.position == null
                         ? null
                         : () => Navigator.pop(
@@ -883,9 +1000,13 @@ class _ReaderToolsState extends State<ReaderTools> {
                           ),
                     child: AppText(prefs.mode.paginated ? '开始自动翻页' : '开始自动滚动'),
                   ),
-                  const AppText(
+                  AppText(
                     '点按正文、手动滑动或切到后台即可暂停。',
-                    style: TextStyle(fontSize: 12, height: 1.6),
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.55,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                   const Divider(height: 24),
                   if (LocalPlatform.android)
@@ -946,11 +1067,13 @@ class ReaderChoicePicker<T extends Enum> extends StatelessWidget {
     required this.value,
     required this.options,
     required this.onChanged,
+    this.appDark,
   });
   final String name, label;
   final T value;
   final Map<T, String> options;
   final ValueChanged<T> onChanged;
+  final bool? appDark;
   @override
   Widget build(BuildContext context) => GlassChoiceGroup<T>(
     name: name,
@@ -965,11 +1088,17 @@ class ReaderChoicePicker<T extends Enum> extends StatelessWidget {
         ? (option) {
             final paper = option as ReaderPaper;
             final dark = Theme.of(context).brightness == Brightness.dark;
+            final resolvedAppDark =
+                appDark ??
+                MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+            final swatchDark = paper == ReaderPaper.system
+                ? resolvedAppDark
+                : dark;
             return Container(
               width: 16,
               height: 16,
               decoration: BoxDecoration(
-                color: ReaderPreferences(paper: paper).background(dark),
+                color: ReaderPreferences(paper: paper).background(swatchDark),
                 shape: BoxShape.circle,
                 border: Border.all(
                   color: Theme.of(context).colorScheme.outlineVariant,
@@ -1111,7 +1240,9 @@ class _ReaderValueSliderState extends State<ReaderValueSlider> {
               widget.format(_draft),
               style: TextStyle(
                 fontSize: 12,
-                color: Theme.of(context).colorScheme.primary,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: ArchiveDesign.accentColor(Theme.of(context).brightness),
               ),
             ),
           ],

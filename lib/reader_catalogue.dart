@@ -96,25 +96,24 @@ class _ReaderCatalogueState extends State<ReaderCatalogue> {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final available = math.max(
-      0.0,
-      media.size.height - media.padding.vertical - media.viewInsets.bottom - 40,
-    );
-    final height = math.min(media.size.height * .64, available);
-    return SizedBox(
-      height: height,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          // Small landscape/keyboard viewports can scroll the header as well;
-          // the chapter list still has its own finite lazy viewport.
-          if (constraints.maxHeight < 210) {
-            return SingleChildScrollView(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // _GlassOverlayRoute already constrains safe height via _popupSafeRect
+        // (deducting viewInsets once). Use constraints.maxHeight directly so
+        // the sheet isn't double-crushed when the chapter search keyboard opens.
+        final cap = constraints.hasBoundedHeight
+            ? math.min(media.size.height * .64, constraints.maxHeight)
+            : media.size.height * .64;
+        if (cap < 210) {
+          return SizedBox(
+            height: math.max(160.0, cap),
+            child: SingleChildScrollView(
               child: SizedBox(height: 300, child: _contents(context)),
-            );
-          }
-          return _contents(context);
-        },
-      ),
+            ),
+          );
+        }
+        return SizedBox(height: cap, child: _contents(context));
+      },
     );
   }
 
@@ -138,6 +137,7 @@ class _ReaderCatalogueState extends State<ReaderCatalogue> {
                 label: '定位当前章节',
                 onPressed: _locateCurrent,
               ),
+              const SizedBox(width: 8),
               GlassIconButton(
                 icon: CupertinoIcons.xmark,
                 label: '关闭目录',
@@ -261,18 +261,20 @@ class _ReaderCatalogueState extends State<ReaderCatalogue> {
   }
 
   Widget _volumeRow(BuildContext context, NovelVolume volume) {
-    final expanded =
-        _expanded.contains(volume.key) || _search.text.trim().isNotEmpty;
+    final searching = _search.text.trim().isNotEmpty;
+    final expanded = _expanded.contains(volume.key) || searching;
     return Semantics(
       expanded: expanded,
+      enabled: !searching,
       child: JellyTapSurface(
         key: ValueKey('reader-volume-${volume.key}'),
-        onTap: () {
-          if (_search.text.trim().isNotEmpty) return;
-          setState(() {
-            if (!_expanded.add(volume.key)) _expanded.remove(volume.key);
-          });
-        },
+        onTap: searching
+            ? null
+            : () {
+                setState(() {
+                  if (!_expanded.add(volume.key)) _expanded.remove(volume.key);
+                });
+              },
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 18),
           child: Row(
@@ -289,15 +291,22 @@ class _ReaderCatalogueState extends State<ReaderCatalogue> {
               const SizedBox(width: 8),
               AppText(
                 '${volume.length} 章',
-                style: const TextStyle(fontSize: 11),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
-              const SizedBox(width: 10),
-              Icon(
-                expanded
-                    ? CupertinoIcons.chevron_down
-                    : CupertinoIcons.chevron_right,
-                size: 12,
-              ),
+              if (!searching) ...[
+                const SizedBox(width: 10),
+                AnimatedRotation(
+                  turns: expanded ? .25 : 0,
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : NovelMotion.micro,
+                  curve: Curves.easeOutCubic,
+                  child: const Icon(CupertinoIcons.chevron_right, size: 12),
+                ),
+              ],
             ],
           ),
         ),
@@ -308,7 +317,10 @@ class _ReaderCatalogueState extends State<ReaderCatalogue> {
   Widget _row(BuildContext context, int index) {
     final chapter = widget.novel.chapters[index];
     final current = index == widget.currentChapter;
+    final scheme = Theme.of(context).colorScheme;
+    final accent = ArchiveDesign.accentColor(scheme.brightness);
     return Semantics(
+      button: true,
       selected: current,
       child: JellyTapSurface(
         key: ValueKey('reader-chapter-$index'),
@@ -321,20 +333,34 @@ class _ReaderCatalogueState extends State<ReaderCatalogue> {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
           decoration: BoxDecoration(
             color: current
-                ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .06)
+                ? ArchiveDesign.accentSoft(scheme.brightness)
                 : null,
             borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
           ),
           child: Row(
             children: [
+              if (current)
+                Container(
+                  width: 3,
+                  height: 20,
+                  margin: const EdgeInsets.only(right: 8),
+                  decoration: BoxDecoration(
+                    color: accent,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
               SizedBox(
-                width: 38,
+                width: current ? 27 : 38,
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: AppText(
                     '${index + 1}',
-                    style: const TextStyle(fontSize: 12),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: current ? FontWeight.w700 : FontWeight.w400,
+                      color: current ? accent : scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ),
@@ -342,7 +368,12 @@ class _ReaderCatalogueState extends State<ReaderCatalogue> {
               Expanded(
                 child: AppText(
                   chapter.title,
-                  style: const TextStyle(fontSize: 14, height: 1.45),
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 1.45,
+                    fontWeight: current ? FontWeight.w600 : FontWeight.w400,
+                    color: current ? accent : null,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -351,7 +382,32 @@ class _ReaderCatalogueState extends State<ReaderCatalogue> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   if (current)
-                    const AppText('正在阅读', style: TextStyle(fontSize: 10)),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: accent.withValues(
+                          alpha: scheme.brightness == Brightness.dark
+                              ? .22
+                              : .14,
+                        ),
+                        borderRadius: BorderRadius.circular(
+                          ArchiveDesign.chipRadius,
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        child: AppText(
+                          '正在阅读',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: accent,
+                          ),
+                        ),
+                      ),
+                    ),
                   if (widget.cache case final OfflineCacheStore cache)
                     AnimatedBuilder(
                       animation: cache.bookChanges(widget.novel.id),
@@ -361,7 +417,13 @@ class _ReaderCatalogueState extends State<ReaderCatalogue> {
                                   ?.chapterBytes
                                   .containsKey(chapter.id) ==
                               true
-                          ? const AppText('已缓存', style: TextStyle(fontSize: 10))
+                          ? AppText(
+                              '已缓存',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            )
                           : const SizedBox.shrink(),
                     ),
                 ],

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -323,6 +324,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
               child: const AppText('批量选择'),
             ),
             GlassTextButton(
+              tone: GlassButtonTone.destructive,
               onPressed: () => Navigator.pop(sheet, '_delete'),
               child: const AppText('移除书籍'),
             ),
@@ -412,13 +414,12 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                 'UTF-16LE': 'UTF-16 LE',
               }.entries)
                 GlassTextButton(
+                  selected: _encoding == entry.key,
                   onPressed: () => _save(() async {
                     await organization.setEncoding(entry.key);
                     if (mounted) setState(() => _encoding = entry.key);
                   }),
-                  child: AppText(
-                    '${_encoding == entry.key ? '✓  ' : ''}${entry.value}',
-                  ),
+                  child: AppText(entry.value),
                 ),
               const Divider(height: 32),
               GlassTextButton(
@@ -536,11 +537,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
-                    24,
+                    math.max(24, MediaQuery.paddingOf(context).left + 16),
                     MediaQuery.paddingOf(context).top +
                         FrostedHeader.toolbarHeight +
                         20,
-                    24,
+                    math.max(24, MediaQuery.paddingOf(context).right + 16),
                     14,
                   ),
                   sliver: SliverToBoxAdapter(
@@ -585,9 +586,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                         const SizedBox(height: 14),
                         if (widget.books.books.isEmpty &&
                             organization != null) ...[
-                          const AppText(
-                            '还没有本地书籍，点击右上角 ＋ 添加。',
-                            style: TextStyle(height: 1.7),
+                          const ContentNotice(
+                            icon: CupertinoIcons.book,
+                            title: '还没有本地书籍',
+                            message: '支持 TXT、EPUB 等常见格式，点击右上角 ＋ 添加。',
                           ),
                         ],
                         if (_importing || organization == null)
@@ -645,12 +647,20 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                     ),
                   ),
                 SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: math.max(
+                      24,
+                      math.max(
+                        MediaQuery.paddingOf(context).left,
+                        MediaQuery.paddingOf(context).right,
+                      ) + 16,
+                    ),
+                  ),
                   sliver: BookCollectionSliver(
                     itemCount: rows.length,
                     itemBuilder: (context, index) {
                       final book = rows[index],
-                          tag = ValueKey('local-cover-${rows[index].id}');
+                          tag = CoverHeroTag(this, rows[index].id);
                       return LoadedContentItem(
                         key: ValueKey(book.id),
                         index: index,
@@ -658,6 +668,18 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                         child: NovelRow(
                           novel: book,
                           coverHeroTag: tag,
+                          progress: !widget.state.hasRead(book.id)
+                              ? null
+                              : widget.state.finishedReading(book)
+                              ? 1.0
+                              : (book.chapters.isNotEmpty ||
+                                    book.chapterCount > 0)
+                              ? ((widget.state.chapterForNovel(book) + 1) /
+                                        (book.chapters.isNotEmpty
+                                            ? book.chapters.length
+                                            : book.chapterCount))
+                                    .clamp(.04, 1.0)
+                              : null,
                           onTap: () => _open(book, tag),
                           trailing: GlassIconButton(
                             icon: CupertinoIcons.ellipsis,
