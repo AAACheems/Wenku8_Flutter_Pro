@@ -238,6 +238,14 @@ class _BookmarkLibraryPageState extends State<BookmarkLibraryPage> {
                         Wrap(
                           spacing: 8,
                           runSpacing: 6,
+                          // Keep the destructive action away from the safe
+                          // ones: sitting directly after 分享图片 it shared a
+                          // 46pt hit area with the adjacent button, so a
+                          // slightly short tap could delete the excerpt.
+                          // spaceBetween pushes it to the trailing edge while
+                          // still wrapping on narrow or large-text layouts.
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             GlassTextButton(
                               key: ValueKey('bookmark-read-${mark.id}'),

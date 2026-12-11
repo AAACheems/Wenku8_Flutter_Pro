@@ -1291,12 +1291,24 @@ class FeedFooter extends StatelessWidget {
             child: const AppText('加载更多'),
           )
         else if (feed.items.isNotEmpty)
-          AppText(
-            '已经到底了',
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              fontSize: 12,
-            ),
+          // Hairlines on both sides mark the end of the list. As a bare
+          // centred caption it sat just above the centred dock and read as
+          // part of the dock rather than as the list's terminator.
+          Row(
+            children: [
+              const Expanded(child: Divider(height: 1)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: AppText(
+                  '已经到底了',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              const Expanded(child: Divider(height: 1)),
+            ],
           ),
       ],
     ),
@@ -4095,31 +4107,44 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                                               crossAxisAlignment:
                                                   CrossAxisAlignment.start,
                                               children: [
-                                                if (isLoading)
-                                                  const InlineSkeleton(
-                                                    key: ValueKey(
-                                                      'detail-meta-skeleton',
+                                                // Status and file code read
+                                                // as one line of metadata.
+                                                // Stacked with an 8pt gap they
+                                                // looked like a cramped block,
+                                                // with the short badge hanging
+                                                // under the longer sentence.
+                                                Wrap(
+                                                  spacing: 8,
+                                                  runSpacing: 6,
+                                                  crossAxisAlignment:
+                                                      WrapCrossAlignment.center,
+                                                  children: [
+                                                    if (isLoading)
+                                                      const InlineSkeleton(
+                                                        key: ValueKey(
+                                                          'detail-meta-skeleton',
+                                                        ),
+                                                        label: '正在加载章节信息',
+                                                      )
+                                                    else
+                                                      AppText(
+                                                        loadError != null
+                                                            ? '目录暂未载入'
+                                                            : '${novel.isComplete ? '已完结' : '连载中'}  ·  ${novel.chapters.length} 章',
+                                                        style: TextStyle(
+                                                          color: Theme.of(context)
+                                                              .colorScheme
+                                                              .onSurfaceVariant,
+                                                          fontSize: 12,
+                                                        ),
+                                                      ),
+                                                    ArchiveCode(
+                                                      ArchiveDesign.fileCode(
+                                                        novel.id,
+                                                      ),
+                                                      inverse: true,
                                                     ),
-                                                    label: '正在加载章节信息',
-                                                  )
-                                                else
-                                                  AppText(
-                                                    loadError != null
-                                                        ? '目录暂未载入'
-                                                        : '${novel.isComplete ? '已完结' : '连载中'}  ·  ${novel.chapters.length} 章',
-                                                    style: TextStyle(
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .onSurfaceVariant,
-                                                      fontSize: 12,
-                                                    ),
-                                                  ),
-                                                const SizedBox(height: 8),
-                                                ArchiveCode(
-                                                  ArchiveDesign.fileCode(
-                                                    novel.id,
-                                                  ),
-                                                  inverse: true,
+                                                  ],
                                                 ),
                                               ],
                                             ),
