@@ -196,7 +196,14 @@ void main() {
         await tester.pumpAndSettle();
         await tester.runAsync(
           () => precacheImage(
-            const AssetImage('assets/branding/app-icon.png'),
+            // MyPage decodes the icon through a 56pt ResizeImage, so the bare
+            // AssetImage resolves a different cache key and the capture can
+            // still show an undecoded frame.
+            ResizeImage(
+              const AssetImage('assets/branding/app-icon.png'),
+              width: (56 * tester.view.devicePixelRatio).round(),
+              height: (56 * tester.view.devicePixelRatio).round(),
+            ),
             tester.element(find.byKey(const ValueKey('my-account'))),
           ),
         );

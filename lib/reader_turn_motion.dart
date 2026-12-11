@@ -31,7 +31,11 @@ class ReaderTurnScope extends InheritedWidget {
     return Interval(
       start,
       (start + .80 / slots).clamp(0.0, 1.0),
-      curve: Curves.easeInOutSine,
+      // A sine ease is flattest around its midpoint, which is exactly where a
+      // drag-scrubbed relay spends most of its time, so columns felt sluggish
+      // while following the finger. Cubic in-out keeps the same symmetric
+      // "leave and land" shape with a firmer middle that tracks the drag.
+      curve: Curves.easeInOutCubic,
     ).transform(animation.value.clamp(0.0, 1.0));
   }
 

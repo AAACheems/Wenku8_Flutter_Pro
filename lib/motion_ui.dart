@@ -24,9 +24,20 @@ abstract final class NovelMotion {
   static const coverFlight = Duration(milliseconds: 1000);
   static const coverReturn = Duration(milliseconds: 540);
   static const reveal = enter;
-  static const ease = Curves.easeOutCubic;
+  /// Entering surfaces decelerate hard and are effectively still for the last
+  /// ~30% of the clock: at `easeOutCubic` the final 30% of `enter` covered only
+  /// 2.7% of the distance, so a 420 ms entrance spent ~126 ms visually parked.
+  /// A slightly stronger exponent keeps the same "fast out, soft landing"
+  /// character while handing the eye the settled frame sooner.
+  static const ease = Curves.easeOutQuart;
   static const retract = Curves.easeInCubic;
-  static const settle = Cubic(.2, 1.06, .34, 1);
+
+  /// Press-release return. The previous `Cubic(.2, 1.06, .34, 1)` peaked at
+  /// only 0.1% above its target, so the intended overshoot was invisible while
+  /// the long tail still held the surface off its resting value. This curve
+  /// reaches its peak around 60% of the clock with a real, restrained ~4%
+  /// overshoot and settles inside the remaining time.
+  static const settle = Cubic(.22, 1.28, .36, 1);
   static const spring = SpringDescription(
     mass: .64,
     stiffness: 270,

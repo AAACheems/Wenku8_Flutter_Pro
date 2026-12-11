@@ -56,17 +56,30 @@ class ReaderEdgeBlur extends StatelessWidget {
                       // Adaptive paper-mist veil ensures the reader header title
                       // maintains crisp legibility over dense text even when
                       // user blur is dialed low in light reading themes.
+                      //
+                      // The veil must stay near-opaque across the whole title
+                      // block, not just the status bar: the title sits roughly
+                      // 20..44 pt below the toolbar top, which used to land in
+                      // the veil's fading half and let dense body text show
+                      // straight through the header. Hold a solid plateau to
+                      // the toolbar's bottom edge, then feather out below it.
                       DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
-                            stops: const [0.0, 0.56, 1.0],
+                            stops: [
+                              0.0,
+                              ((top + topInset + FrostedHeader.toolbarHeight) /
+                                      math.max(1.0, topHeight))
+                                  .clamp(0.0, 0.98),
+                              1.0,
+                            ],
                             colors: [
                               Theme.of(context).scaffoldBackgroundColor
-                                  .withValues(alpha: 0.80 * strength),
+                                  .withValues(alpha: 0.94 * strength),
                               Theme.of(context).scaffoldBackgroundColor
-                                  .withValues(alpha: 0.44 * strength),
+                                  .withValues(alpha: 0.94 * strength),
                               Theme.of(context).scaffoldBackgroundColor
                                   .withValues(alpha: 0.0),
                             ],

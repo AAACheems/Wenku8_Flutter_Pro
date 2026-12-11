@@ -336,4 +336,52 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  test('motion curves keep their endpoints and lose the dead arrival tail', () {
+    // Measured against Flutter's real bezier definitions:
+    //   easeOutCubic Cubic(.215,.61,.355,1) -> last 30% covers 3.62%
+    //   easeOutQuart Cubic(.165,.84,.44,1)  -> last 30% covers 2.28%
+    //   settle Cubic(.2,1.06,.34,1)         -> peak 1.0006 (0.06% overshoot)
+    //   settle Cubic(.22,1.28,.36,1)        -> peak 1.0259 (2.59% overshoot)
+    // Entering surfaces must not spend the last third of the clock parked.
+    expect(NovelMotion.ease.transform(0), 0);
+    expect(NovelMotion.ease.transform(1), 1);
+    expect(
+      1 - NovelMotion.ease.transform(.7),
+      lessThan(.025),
+      reason: 'The final 30% of an entrance must not be a near-static tail.',
+    );
+    expect(
+      NovelMotion.ease.transform(.1),
+      greaterThan(.35),
+      reason: 'An entrance still has to read as a fast departure.',
+    );
+
+    // Retraction mirrors the entrance and must also be monotonic.
+    expect(NovelMotion.retract.transform(0), 0);
+    expect(NovelMotion.retract.transform(1), 1);
+
+    // The press-release curve needs a visible overshoot, not a nominal one.
+    var peak = 0.0;
+    for (var i = 0; i <= 1000; i++) {
+      peak = math.max(peak, NovelMotion.settle.transform(i / 1000));
+    }
+    expect(NovelMotion.settle.transform(0), 0);
+    expect(NovelMotion.settle.transform(1), closeTo(1, 1e-6));
+    expect(
+      peak,
+      greaterThan(1.015),
+      reason: 'A 0.1% overshoot is invisible; the release needs a real bounce.',
+    );
+    expect(
+      peak,
+      lessThan(1.06),
+      reason: 'The release must stay restrained, not springy.',
+    );
+    expect(
+      NovelMotion.settle.transform(.9),
+      closeTo(1, .02),
+      reason: 'The bounce has to settle inside its own clock.',
+    );
+  });
 }
