@@ -103,6 +103,52 @@ void main() {
     picture.dispose();
   });
 
+  test('shadow pictures are reused across a press tween, not recorded per frame', () {
+    GlassShadowPainter.clearCache();
+    const size = Size(46, 46);
+    // A press/activation tween sweeps alpha continuously. Quantizing to 1/64
+    // steps keeps the tween inside a handful of recorded pictures instead of
+    // recording one per frame and thrashing the 48-entry LRU.
+    for (var step = 0; step <= 64; step++) {
+      final recorder = ui.PictureRecorder();
+      GlassShadowPainter(
+        radius: 24,
+        alpha: .042 + step * .002,
+      ).paint(Canvas(recorder), size);
+      recorder.endRecording().dispose();
+    }
+    expect(
+      GlassShadowPainter.debugCacheSize,
+      lessThanOrEqualTo(24),
+      reason: 'A 65-step press tween must not record 65 distinct pictures.',
+    );
+
+    // Replaying an identical silhouette reuses the same recorded picture.
+    GlassShadowPainter.clearCache();
+    for (var i = 0; i < 4; i++) {
+      final recorder = ui.PictureRecorder();
+      const GlassShadowPainter(radius: 24, alpha: .042).paint(
+        Canvas(recorder),
+        size,
+      );
+      recorder.endRecording().dispose();
+    }
+    expect(GlassShadowPainter.debugCacheSize, 1);
+
+    // The cache stays bounded when sizes keep changing.
+    GlassShadowPainter.clearCache();
+    for (var i = 1; i <= 200; i++) {
+      final recorder = ui.PictureRecorder();
+      const GlassShadowPainter(radius: 24, alpha: .042).paint(
+        Canvas(recorder),
+        Size(i.toDouble(), 46),
+      );
+      recorder.endRecording().dispose();
+    }
+    expect(GlassShadowPainter.debugCacheSize, lessThanOrEqualTo(48));
+    GlassShadowPainter.clearCache();
+  });
+
   testWidgets('backdrop color is not normalized or saturated into rim light', (
     tester,
   ) async {

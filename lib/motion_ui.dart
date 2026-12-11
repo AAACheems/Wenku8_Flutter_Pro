@@ -440,6 +440,10 @@ class PaperCoverRender extends RenderProxyBox {
   PaperCoverBend config;
   ui.ImageShader? _shader;
   ui.Image? _shaderImage;
+  ui.Vertices? _vertices;
+  ui.Image? _verticesImage;
+  double _verticesProgress = double.nan;
+  Size _verticesSize = Size.zero;
   List<double> _rows = const [];
   Float32List _positions = Float32List(0);
   Float32List _texture = Float32List(0);
@@ -450,6 +454,7 @@ class PaperCoverRender extends RenderProxyBox {
   final _fallbackClipLayer = LayerHandle<ClipPathLayer>();
   int debugMeshDraws = 0;
   int debugChildPaints = 0;
+  int debugVertexBuilds = 0;
   double get progress => config.animation?.value ?? config.progress;
 
   ({Path path, double alpha})? _occlusion() {
@@ -493,9 +498,27 @@ class PaperCoverRender extends RenderProxyBox {
       if (attached) config.animation?.removeListener(markNeedsPaint);
       if (attached) value.animation?.addListener(markNeedsPaint);
     }
-    if (config.faceSize != value.faceSize) _rows = const [];
+    if (config.faceSize != value.faceSize) {
+      _rows = const [];
+      // A different face size changes the mesh itself, not just its pose.
+      _invalidateVertices();
+    }
+    if (!identical(config.image, value.image) ||
+        config.imageIsFitted != value.imageIsFitted ||
+        config.backingColor != value.backingColor ||
+        !identical(config.beginPlane, value.beginPlane) ||
+        !identical(config.endPlane, value.endPlane)) {
+      _invalidateVertices();
+    }
     config = value;
     markNeedsPaint();
+  }
+
+  void _invalidateVertices() {
+    _vertices?.dispose();
+    _vertices = null;
+    _verticesImage = null;
+    _verticesProgress = double.nan;
   }
 
   @override
@@ -648,14 +671,8 @@ class PaperCoverRender extends RenderProxyBox {
     }
     _fallbackLayer.layer = null;
     _fallbackClipLayer.layer = null;
-    _prepareMesh(image, pose);
-    final vertices = ui.Vertices.raw(
-      ui.VertexMode.triangles,
-      _positions,
-      textureCoordinates: _texture,
-      colors: config.imageIsFitted ? null : _faceColors,
-      indices: _indices,
-    );
+    final vertices = _resolveVertices(image, pose);
+    if (vertices == null) return;
     final canvas = context.canvas;
     if (mask != null) canvas.saveLayer(paintBounds.shift(offset), Paint());
     canvas.save();
@@ -676,8 +693,35 @@ class PaperCoverRender extends RenderProxyBox {
       );
       canvas.restore();
     }
-    vertices.dispose();
     debugMeshDraws++;
+  }
+
+  /// Rebuilds the bend mesh only when the pose, size or texture actually
+  /// changed. A flight that has already landed (or a repaint caused by an
+  /// unrelated ancestor) replays the retained [ui.Vertices] instead of
+  /// allocating and disposing a GPU buffer on every frame.
+  ui.Vertices? _resolveVertices(ui.Image image, PaperFlightPose pose) {
+    final current = progress;
+    if (_vertices != null &&
+        identical(_verticesImage, image) &&
+        _verticesProgress == current &&
+        _verticesSize == size) {
+      return _vertices;
+    }
+    _prepareMesh(image, pose);
+    _vertices?.dispose();
+    _vertices = ui.Vertices.raw(
+      ui.VertexMode.triangles,
+      _positions,
+      textureCoordinates: _texture,
+      colors: config.imageIsFitted ? null : _faceColors,
+      indices: _indices,
+    );
+    _verticesImage = image;
+    _verticesProgress = current;
+    _verticesSize = size;
+    debugVertexBuilds++;
+    return _vertices;
   }
 
   @override
@@ -685,6 +729,8 @@ class PaperCoverRender extends RenderProxyBox {
     _fallbackLayer.layer = null;
     _fallbackClipLayer.layer = null;
     _shader?.dispose();
+    _vertices?.dispose();
+    _vertices = null;
     super.dispose();
   }
 }

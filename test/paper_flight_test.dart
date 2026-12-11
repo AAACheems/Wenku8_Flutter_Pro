@@ -151,6 +151,7 @@ void main() {
       find.byType(PaperCoverBend),
     );
     final initial = render.debugMeshDraws;
+    final initialBuilds = render.debugVertexBuilds;
     clock.forward();
     await tester.pump();
     for (var i = 0; i < 120; i++) {
@@ -160,9 +161,69 @@ void main() {
     expect(render.debugChildPaints, 0);
     expect(builds, 1);
     expect(clock.value, 1);
+    // Each distinct pose builds one mesh; a settled flight reuses its buffer.
+    expect(render.debugVertexBuilds - initialBuilds, lessThan(121));
     await tester.pumpWidget(const SizedBox.shrink());
     clock.dispose();
     image.dispose();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a settled flight reuses one mesh instead of rebuilding it', (
+    tester,
+  ) async {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawRect(
+      const Rect.fromLTWH(0, 0, 32, 48),
+      Paint()..color = Colors.blueGrey,
+    );
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(32, 48);
+    picture.dispose();
+    addTearDown(image.dispose);
+    final clock = AnimationController(
+      vsync: tester,
+      duration: NovelMotion.coverFlight,
+      value: 1,
+    );
+    addTearDown(clock.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 118,
+            height: 166,
+            child: PaperCoverBend(
+              animation: clock,
+              image: image,
+              imageIsFitted: true,
+              faceSize: const Size(118, 166),
+              child: const ColoredBox(color: Colors.blueGrey),
+            ),
+          ),
+        ),
+      ),
+    );
+    final render = tester.renderObject<PaperCoverRender>(
+      find.byType(PaperCoverBend),
+    );
+    await tester.pump();
+    final buildsAfterLanding = render.debugVertexBuilds;
+    expect(buildsAfterLanding, 1);
+
+    // Repaints with an unchanged pose must replay the retained buffer.
+    for (var i = 0; i < 30; i++) {
+      render.markNeedsPaint();
+      await tester.pump();
+    }
+    expect(render.debugVertexBuilds, buildsAfterLanding);
+
+    // A real pose change still rebuilds exactly once.
+    clock.value = .5;
+    await tester.pump();
+    expect(render.debugVertexBuilds, buildsAfterLanding + 1);
+    await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
   });
 

@@ -343,23 +343,17 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
+                // The plate owns its own small builder so a drag tick rebuilds
+                // only the lens, never the whole dock subtree (tab rows,
+                // semantics and gesture detectors).
                 Positioned.fill(
                   child: IgnorePointer(
-                    child: LiquidGlass(
-                      key: const ValueKey('dock-fluid-surface'),
-                      radius: 27,
-                      thickness: 18 + pressure * 3,
-                      activation: pressure,
-                      touchPosition:
-                          (_position.value.clamp(
-                                0.0,
-                                (widget.items.length - 1).toDouble(),
-                              ) +
-                              .5) /
-                          widget.items.length,
-                      elevated: false,
-                      shadowStrength: 1.75,
-                      child: const SizedBox.expand(),
+                    child: _DockPlate(
+                      pressure: _press,
+                      position: _position,
+                      stretch: _stretch,
+                      itemCount: widget.items.length,
+                      reduceMotion: _reduceMotion,
                     ),
                   ),
                 ),
@@ -599,4 +593,40 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
       ),
     );
   }
+}
+
+/// The single Dock lens. Rebuilds on its own tick list instead of the dock's,
+/// so dragging re-resolves only this plate's optics.
+class _DockPlate extends StatelessWidget {
+  const _DockPlate({
+    required this.pressure,
+    required this.position,
+    required this.stretch,
+    required this.itemCount,
+    required this.reduceMotion,
+  });
+
+  final Animation<double> pressure, position, stretch;
+  final int itemCount;
+  final bool reduceMotion;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: Listenable.merge([pressure, position]),
+    builder: (context, _) {
+      final press = reduceMotion ? 0.0 : pressure.value.clamp(0.0, 1.0);
+      return LiquidGlass(
+        key: const ValueKey('dock-fluid-surface'),
+        radius: 27,
+        thickness: 18 + press * 3,
+        activation: press,
+        touchPosition:
+            (position.value.clamp(0.0, (itemCount - 1).toDouble()) + .5) /
+            itemCount,
+        elevated: false,
+        shadowStrength: 1.75,
+        child: const SizedBox.expand(),
+      );
+    },
+  );
 }

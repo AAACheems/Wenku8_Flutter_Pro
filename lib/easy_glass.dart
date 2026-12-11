@@ -18,6 +18,28 @@ abstract final class EasyGlassOptics {
   static const ui.Color darkOverlayBase = ui.Color(0xFF232321);
   static const ui.Color lightMilkBase = ui.Color(0xFFFEFDF8);
 
+  /// Resolving one surface's settings costs several `pow`/`lerp`/`clamp`
+  /// passes, and a screen rebuilds the same button, pill and dock surfaces over
+  /// and over with identical inputs. Memoize the pure result so repeated builds
+  /// reuse one [lgw.LiquidGlassSettings] instance instead of recomputing it.
+  static final _surfaceCache = <_SurfaceKey, lgw.LiquidGlassSettings>{};
+  static final _controlCache = <_ControlKey, lgw.LiquidGlassSettings>{};
+  static const _maxCacheEntries = 96;
+
+  static int get debugCacheSize =>
+      _surfaceCache.length + _controlCache.length;
+
+  static void clearCache() {
+    _surfaceCache.clear();
+    _controlCache.clear();
+  }
+
+  static V _remember<K, V>(Map<K, V> cache, K key, V value) {
+    if (cache.length >= _maxCacheEntries) cache.remove(cache.keys.first);
+    cache[key] = value;
+    return value;
+  }
+
   static bool _isChromatic(ui.Color color) {
     final maxC = math.max(color.r, math.max(color.g, color.b));
     final minC = math.min(color.r, math.min(color.g, color.b));
@@ -58,6 +80,44 @@ abstract final class EasyGlassOptics {
 
   /// Resolves calibrated [lgw.LiquidGlassSettings] for an [EasyGlassSurface].
   static lgw.LiquidGlassSettings resolveSurfaceSettings({
+    required ui.Color tint,
+    required bool isDark,
+    required double thickness,
+    required double blur,
+    required double refractiveIndex,
+    required double emission,
+    required double activation,
+    required bool highContrast,
+  }) {
+    final key = _SurfaceKey(
+      tint,
+      isDark,
+      thickness,
+      blur,
+      refractiveIndex,
+      emission,
+      activation,
+      highContrast,
+    );
+    final cached = _surfaceCache[key];
+    if (cached != null) return cached;
+    return _remember(
+      _surfaceCache,
+      key,
+      _resolveSurfaceSettings(
+        tint: tint,
+        isDark: isDark,
+        thickness: thickness,
+        blur: blur,
+        refractiveIndex: refractiveIndex,
+        emission: emission,
+        activation: activation,
+        highContrast: highContrast,
+      ),
+    );
+  }
+
+  static lgw.LiquidGlassSettings _resolveSurfaceSettings({
     required ui.Color tint,
     required bool isDark,
     required double thickness,
@@ -181,6 +241,29 @@ abstract final class EasyGlassOptics {
     required bool highContrast,
     bool plate = false,
   }) {
+    final key = _ControlKey(isDark, opacity, blur, highContrast, plate);
+    final cached = _controlCache[key];
+    if (cached != null) return cached;
+    return _remember(
+      _controlCache,
+      key,
+      _resolveControlSettings(
+        isDark: isDark,
+        opacity: opacity,
+        blur: blur,
+        highContrast: highContrast,
+        plate: plate,
+      ),
+    );
+  }
+
+  static lgw.LiquidGlassSettings _resolveControlSettings({
+    required bool isDark,
+    required double opacity,
+    required double blur,
+    required bool highContrast,
+    required bool plate,
+  }) {
     if (highContrast) {
       return lgw.LiquidGlassSettings(
         glassColor: isDark ? darkSmokedBase : lightMilkBase,
@@ -228,6 +311,73 @@ abstract final class EasyGlassOptics {
       shadow: const <BoxShadow>[],
     );
   }
+}
+
+@immutable
+class _SurfaceKey {
+  const _SurfaceKey(
+    this.tint,
+    this.isDark,
+    this.thickness,
+    this.blur,
+    this.refractiveIndex,
+    this.emission,
+    this.activation,
+    this.highContrast,
+  );
+  final ui.Color tint;
+  final bool isDark, highContrast;
+  final double thickness, blur, refractiveIndex, emission, activation;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _SurfaceKey &&
+      tint == other.tint &&
+      isDark == other.isDark &&
+      thickness == other.thickness &&
+      blur == other.blur &&
+      refractiveIndex == other.refractiveIndex &&
+      emission == other.emission &&
+      activation == other.activation &&
+      highContrast == other.highContrast;
+
+  @override
+  int get hashCode => Object.hash(
+    tint,
+    isDark,
+    thickness,
+    blur,
+    refractiveIndex,
+    emission,
+    activation,
+    highContrast,
+  );
+}
+
+@immutable
+class _ControlKey {
+  const _ControlKey(
+    this.isDark,
+    this.opacity,
+    this.blur,
+    this.highContrast,
+    this.plate,
+  );
+  final bool isDark, highContrast, plate;
+  final double opacity, blur;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ControlKey &&
+      isDark == other.isDark &&
+      opacity == other.opacity &&
+      blur == other.blur &&
+      highContrast == other.highContrast &&
+      plate == other.plate;
+
+  @override
+  int get hashCode =>
+      Object.hash(isDark, opacity, blur, highContrast, plate);
 }
 
 /// Temporarily steps live liquid-glass surfaces down to

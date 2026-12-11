@@ -174,4 +174,87 @@ void main() {
       restored.dispose();
     },
   );
+
+  test('optics settings are memoized without changing their resolved values', () {
+    EasyGlassOptics.clearCache();
+    expect(EasyGlassOptics.debugCacheSize, 0);
+
+    const tint = Color(0xDDFFFDF8);
+    final first = EasyGlassOptics.resolveSurfaceSettings(
+      tint: tint,
+      isDark: false,
+      thickness: 20,
+      blur: 8,
+      refractiveIndex: 1.45,
+      emission: .01,
+      activation: 0,
+      highContrast: false,
+    );
+    final second = EasyGlassOptics.resolveSurfaceSettings(
+      tint: tint,
+      isDark: false,
+      thickness: 20,
+      blur: 8,
+      refractiveIndex: 1.45,
+      emission: .01,
+      activation: 0,
+      highContrast: false,
+    );
+    // Identical inputs reuse one instance instead of re-running the curves.
+    expect(identical(first, second), isTrue);
+    expect(EasyGlassOptics.debugCacheSize, 1);
+
+    // A different input still resolves independently and correctly.
+    final pressed = EasyGlassOptics.resolveSurfaceSettings(
+      tint: tint,
+      isDark: false,
+      thickness: 20,
+      blur: 8,
+      refractiveIndex: 1.45,
+      emission: .01,
+      activation: 1,
+      highContrast: false,
+    );
+    expect(identical(pressed, first), isFalse);
+    expect(pressed.refractiveIndex, greaterThan(first.refractiveIndex));
+    expect(EasyGlassOptics.debugCacheSize, 2);
+
+    // Control settings are cached separately and stay bounded.
+    final control = EasyGlassOptics.resolveControlSettings(
+      isDark: true,
+      opacity: .87,
+      blur: 8,
+      highContrast: false,
+      plate: true,
+    );
+    expect(
+      identical(
+        control,
+        EasyGlassOptics.resolveControlSettings(
+          isDark: true,
+          opacity: .87,
+          blur: 8,
+          highContrast: false,
+          plate: true,
+        ),
+      ),
+      isTrue,
+    );
+    for (var i = 0; i < 400; i++) {
+      EasyGlassOptics.resolveControlSettings(
+        isDark: i.isEven,
+        opacity: (i % 100) / 100,
+        blur: (i % 24).toDouble(),
+        highContrast: false,
+        plate: i % 3 == 0,
+      );
+    }
+    expect(
+      EasyGlassOptics.debugCacheSize,
+      lessThanOrEqualTo(200),
+      reason: 'Each optics cache stays bounded under continuous input churn.',
+    );
+    EasyGlassOptics.clearCache();
+    expect(EasyGlassOptics.debugCacheSize, 0);
+  });
 }

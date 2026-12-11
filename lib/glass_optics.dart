@@ -154,7 +154,20 @@ class GlassShadowPainter extends CustomPainter {
 
   final double radius;
   final double alpha;
+
+  /// Shared by every instance: a button/dock repaint replays one recorded
+  /// silhouette instead of rebuilding the even-odd path and re-running
+  /// [MaskFilter.blur] geometry setup.
   static final _pictures = <(Size, double, int), ui.Picture>{};
+
+  /// Bounded so a long session of size/theme changes can never retain an
+  /// unbounded number of GPU picture recordings.
+  static const _maxPictures = 48;
+
+  /// Alpha is quantized to 1/64 steps, not 1/1000: a press/activation tween
+  /// sweeps far fewer distinct keys, so the cache actually hits during motion
+  /// instead of recording a fresh picture per frame.
+  static int _alphaKey(double alpha) => (alpha * 64).round();
 
   static int get debugCacheSize => _pictures.length;
 
@@ -168,22 +181,21 @@ class GlassShadowPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || alpha <= 0.001) return;
-    final alphaKey = (alpha * 1000).round();
-    final key = (size, radius, alphaKey);
+    final key = (size, radius, _alphaKey(alpha));
     var picture = _pictures.remove(key);
     if (picture == null) {
       final recorder = ui.PictureRecorder();
-      _paintShadow(Canvas(recorder), size);
+      _paintShadow(Canvas(recorder), size, _alphaKey(alpha) / 64);
       picture = recorder.endRecording();
     }
     _pictures[key] = picture;
-    if (_pictures.length > 48) {
+    if (_pictures.length > _maxPictures) {
       _pictures.remove(_pictures.keys.first)!.dispose();
     }
     canvas.drawPicture(picture);
   }
 
-  void _paintShadow(Canvas canvas, Size size) {
+  void _paintShadow(Canvas canvas, Size size, double quantizedAlpha) {
     final rect = Offset.zero & size;
     final silhouette = RRect.fromRectAndRadius(rect, Radius.circular(radius));
     final outside = Path()
@@ -195,7 +207,9 @@ class GlassShadowPainter extends CustomPainter {
     canvas.drawRRect(
       silhouette.shift(const Offset(0, 4)),
       Paint()
-        ..color = Colors.black.withValues(alpha: alpha)
+        // The recorded picture stores the quantized alpha it is keyed by, so a
+        // replay can never drift away from its cache key.
+        ..color = Colors.black.withValues(alpha: quantizedAlpha)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
     );
     canvas.restore();

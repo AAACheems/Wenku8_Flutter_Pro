@@ -1611,6 +1611,25 @@ class NovelCover extends StatelessWidget {
       ),
       flightShuttleBuilder: (context, animation, direction, from, to) {
         final pushing = direction == HeroFlightDirection.push;
+        // A list thumbnail is decoded at the small shelf size, so flying it
+        // into the detail page would magnify a low-resolution bitmap and land
+        // on a visibly softer cover. Measure both endpoints and decode at the
+        // larger one, so the whole flight stays as sharp as its biggest frame.
+        Size heroSize(BuildContext heroContext) {
+          final box = heroContext.findRenderObject();
+          return box is RenderBox && box.hasSize && !box.size.isEmpty
+              ? box.size
+              : Size(width, height);
+        }
+
+        final fromSize = heroSize(from);
+        final toSize = heroSize(to);
+        final larger = fromSize.width * fromSize.height >=
+                toSize.width * toSize.height
+            ? fromSize
+            : toSize;
+        final flightWidth = larger.width;
+        final flightHeight = larger.height;
         return PaperCoverFlight(
           key: ValueKey('cover-flight-${novel.id}'),
           animation:
@@ -1623,7 +1642,7 @@ class NovelCover extends StatelessWidget {
             final bytes? => MemoryImage(bytes),
             null => null,
           },
-          faceSize: Size(width, height),
+          faceSize: Size(flightWidth, flightHeight),
           beginPlane: PaperCoverPlane.fromHero(pushing ? from : to),
           endPlane: PaperCoverPlane.fromHero(pushing ? to : from),
           beginOcclusion: PaperCoverPlane.occlusionFromHero(
@@ -1635,7 +1654,10 @@ class NovelCover extends StatelessWidget {
               : Theme.of(context).colorScheme.surface,
           child: FittedBox(
             fit: BoxFit.fill,
-            child: _visual(recordArrival: false),
+            child: _visual(
+              recordArrival: false,
+              decodeWidth: flightWidth,
+            ),
           ),
         );
       },
@@ -1643,7 +1665,11 @@ class NovelCover extends StatelessWidget {
     );
   }
 
-  Widget _visual({bool clip = true, bool recordArrival = true}) {
+  Widget _visual({
+    bool clip = true,
+    bool recordArrival = true,
+    double? decodeWidth,
+  }) {
     final fallback = Padding(
       padding: EdgeInsets.all(width * .11),
       child: Column(
@@ -1704,7 +1730,10 @@ class NovelCover extends StatelessWidget {
                   }
                   return Image.memory(
                     bytes,
-                    cacheWidth: (width * MediaQuery.devicePixelRatioOf(context))
+                    // Width-only resize keeps the source aspect ratio; the
+                    // cover crop is left to BoxFit.cover.
+                    cacheWidth: ((decodeWidth ?? width) *
+                            MediaQuery.devicePixelRatioOf(context))
                         .ceil()
                         .clamp(1, 1536),
                     fit: BoxFit.cover,
