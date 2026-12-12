@@ -59,7 +59,7 @@
 
 ## 构建
 
-开发环境：**Flutter 3.41.5 / Dart 3.11.3、JDK 17、Android SDK**。
+开发环境：**Flutter 3.44.8 / Dart 3.12.2、JDK 17、Android SDK**。
 
 ```sh
 git clone https://github.com/AAACheems/Wenku8_Flutter_Pro.git

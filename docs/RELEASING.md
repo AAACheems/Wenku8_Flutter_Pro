@@ -28,7 +28,7 @@ python3 tools/export_public_source.py ../Wenku8_Flutter-source-only
 
 ## 签名与构建
 
-Flutter 3.41.5、Dart 3.11.3、JDK 17、Android SDK。源码包中保留的 Gradle wrapper 用于复现构建；Flutter、Gradle 及依赖首次构建需要下载。
+Flutter 3.44.8、Dart 3.12.2、JDK 17、Android SDK。源码包中保留的 Gradle wrapper 用于复现构建；Flutter、Gradle 及依赖首次构建需要下载。
 
 ```sh
 flutter pub get

@@ -22,7 +22,10 @@ jobs:
           java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.41.5'
+          # The glass migration uses MediaQuery.displayCornerRadiiOf, which
+          # only exists from Flutter 3.44. Pinning 3.41.5 made analyze fail on
+          # an API the framework did not have yet.
+          flutter-version: '3.44.8'
           channel: stable
           cache: true
       - run: python3 tools/check_public_source.py
