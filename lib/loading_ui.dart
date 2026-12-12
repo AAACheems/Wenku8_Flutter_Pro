@@ -87,36 +87,22 @@ class _LoadingSkeletonState extends State<LoadingSkeleton>
       ),
       child: const SizedBox.expand(),
     );
-    if (widget.liveRegion) {
-      return Semantics(
-        label: widget.label,
-        liveRegion: true,
-        child: IgnorePointer(
-          child: ExcludeSemantics(
-            child: ClipRect(
-              child: RepaintBoundary(
-                child: _breathe == null
-                    ? paint(0)
-                    : AnimatedBuilder(
-                        animation: _breathe!,
-                        builder: (_, _) => paint(_breathe!.value),
-                      ),
-              ),
+    // Every skeleton keeps its one accessible loading label. Gating this on
+    // `liveRegion` dropped it everywhere, because no caller passes it.
+    return Semantics(
+      label: widget.label,
+      liveRegion: widget.liveRegion,
+      child: IgnorePointer(
+        child: ExcludeSemantics(
+          child: ClipRect(
+            child: RepaintBoundary(
+              child: _breathe == null
+                  ? paint(0)
+                  : AnimatedBuilder(
+                      animation: _breathe!,
+                      builder: (_, _) => paint(_breathe!.value),
+                    ),
             ),
-          ),
-        ),
-      );
-    }
-    return IgnorePointer(
-      child: ExcludeSemantics(
-        child: ClipRect(
-          child: RepaintBoundary(
-            child: _breathe == null
-                ? paint(0)
-                : AnimatedBuilder(
-                    animation: _breathe!,
-                    builder: (_, _) => paint(_breathe!.value),
-                  ),
           ),
         ),
       ),

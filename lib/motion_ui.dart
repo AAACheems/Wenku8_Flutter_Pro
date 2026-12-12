@@ -22,7 +22,10 @@ abstract final class NovelMotion {
   static const enter = Duration(milliseconds: 420);
   static const exit = Duration(milliseconds: 300);
   static const coverFlight = Duration(milliseconds: 1000);
-  static const coverReturn = Duration(milliseconds: 540);
+  // The return flight keeps the full 840ms the archive cover choreography was
+  // timed against: the peel, travel and diagonal landing each need their own
+  // window. At 540ms the overlay was already gone when the return settled.
+  static const coverReturn = Duration(milliseconds: 840);
   static const reveal = enter;
   /// Entering surfaces ease in gently, travel fast and land softly.
   ///
