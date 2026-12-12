@@ -1589,12 +1589,20 @@ class NovelCover extends StatelessWidget {
     this.height = 164,
     this.heroTag,
     this.isDetailCover = false,
+    this.printArtworkText = true,
   });
   final Novel novel;
   final double width;
   final double height;
   final Object? heroTag;
   final bool isDetailCover;
+
+  /// Whether the generated cover artwork prints the title and author.
+  ///
+  /// A thumbnail beside its own title row should not repeat it: at 44pt wide
+  /// the text renders around 7pt, which is illegible and duplicated the
+  /// adjacent heading for both readers and text finders.
+  final bool printArtworkText;
 
   @override
   Widget build(BuildContext context) {
@@ -1678,31 +1686,33 @@ class NovelCover extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          AppText(
-            novel.title,
-            // This is printed cover artwork; the adjacent book title still
-            // follows the reader's accessibility text scale.
-            textScaler: TextScaler.noScaling,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
-              fontSize: width * .16,
-              height: 1.25,
+          if (printArtworkText) ...[
+            AppText(
+              novel.title,
+              // This is printed cover artwork; the adjacent book title still
+              // follows the reader's accessibility text scale.
+              textScaler: TextScaler.noScaling,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: width * .16,
+                height: 1.25,
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          AppText(
-            novel.author,
-            textScaler: TextScaler.noScaling,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: .75),
-              fontSize: width * .085,
+            const SizedBox(height: 8),
+            AppText(
+              novel.author,
+              textScaler: TextScaler.noScaling,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: .75),
+                fontSize: width * .085,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

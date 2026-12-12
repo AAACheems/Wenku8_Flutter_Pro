@@ -247,7 +247,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('shelf-manage-local')));
     await tester.pumpAndSettle();
     expect(find.byType(LocalBookBatchPage), findsOneWidget);
-    expect(find.text('合并后也能管理'), findsNWidgets(2));
+    // One label per book row. The 40pt thumbnails no longer print the title
+    // as 6pt artwork text, which used to satisfy the second match.
+    expect(find.text('合并后也能管理'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

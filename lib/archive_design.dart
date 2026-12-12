@@ -44,8 +44,14 @@ abstract final class ArchiveDesign {
 
   static TextStyle codeStyle(BuildContext context, {Color? color}) => TextStyle(
     fontFamily: 'monospace',
-    fontSize: 10.5,
-    height: 1.35,
+    // 9pt is the size the reader catalogue header was laid out against. At
+    // 10.5pt the address row grew enough to push the chapter search field
+    // into a 12px overflow on a large-text, small-keyboard viewport.
+    fontSize: 9,
+    // 1.15 keeps the address line at the 12pt the reader catalogue header was
+    // laid out against. At 1.35 the row grew 3pt and pushed the chapter search
+    // field into an overflow on a large-text, small-keyboard viewport.
+    height: 1.15,
     // Wide tracking on a medium weight made the archive address read like a
     // label competing with the Chinese heading right below it. Keeping the
     // full `onSurfaceVariant` (5.4:1 in light, comfortably AA) preserves

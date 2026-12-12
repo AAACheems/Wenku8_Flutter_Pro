@@ -193,7 +193,13 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
         child: Row(
           children: [
             if (novel != null) ...[
-              NovelCover(novel, width: 44, height: 62, heroTag: coverTag),
+              NovelCover(
+                novel,
+                width: 44,
+                height: 62,
+                heroTag: coverTag,
+                printArtworkText: false,
+              ),
               const SizedBox(width: 14),
             ],
             Expanded(

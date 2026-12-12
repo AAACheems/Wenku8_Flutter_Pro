@@ -388,6 +388,7 @@ class _OfflineCachePageState extends State<OfflineCachePage> {
                                 width: 44,
                                 height: 62,
                                 heroTag: coverTag,
+                                printArtworkText: false,
                               ),
                               const SizedBox(width: 14),
                               Expanded(

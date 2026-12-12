@@ -250,7 +250,12 @@ class _LocalSeriesEditorState extends State<LocalSeriesEditor> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            NovelCover(book, width: 44, height: 60),
+            NovelCover(
+              book,
+              width: 44,
+              height: 60,
+              printArtworkText: false,
+            ),
             const SizedBox(width: 14),
             Expanded(
               child: Column(

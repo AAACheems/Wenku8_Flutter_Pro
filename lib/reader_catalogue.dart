@@ -96,24 +96,28 @@ class _ReaderCatalogueState extends State<ReaderCatalogue> {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // _GlassOverlayRoute already constrains safe height via _popupSafeRect
-        // (deducting viewInsets once). Use constraints.maxHeight directly so
-        // the sheet isn't double-crushed when the chapter search keyboard opens.
-        final cap = constraints.hasBoundedHeight
-            ? math.min(media.size.height * .64, constraints.maxHeight)
-            : media.size.height * .64;
-        if (cap < 210) {
-          return SizedBox(
-            height: math.max(160.0, cap),
-            child: SingleChildScrollView(
+    // Deduct the keyboard inset here. Taking the sheet's own constrained
+    // height instead crushed the contents to 125px in a small keyboard
+    // viewport and overflowed the header column by 12px.
+    final available = math.max(
+      0.0,
+      media.size.height - media.padding.vertical - media.viewInsets.bottom - 40,
+    );
+    final height = math.min(media.size.height * .64, available);
+    return SizedBox(
+      height: height,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Small landscape/keyboard viewports can scroll the header as well;
+          // the chapter list still has its own finite lazy viewport.
+          if (constraints.maxHeight < 210) {
+            return SingleChildScrollView(
               child: SizedBox(height: 300, child: _contents(context)),
-            ),
-          );
-        }
-        return SizedBox(height: cap, child: _contents(context));
-      },
+            );
+          }
+          return _contents(context);
+        },
+      ),
     );
   }
 

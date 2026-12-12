@@ -988,7 +988,12 @@ class _ListeningHeaderCard extends StatelessWidget {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(ArchiveDesign.coverRadius),
-              child: NovelCover(novel, width: 46, height: 66),
+              child: NovelCover(
+                novel,
+                width: 46,
+                height: 66,
+                printArtworkText: false,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(

@@ -545,6 +545,11 @@ class AppGlassSegments<T extends Object> extends StatelessWidget {
       _heightCache[key] = cached;
       return cached;
     }
+    // The package control adds its own 3pt padding around the plate, so this
+    // only has to cover the label block. Reserving 20pt of chrome here made
+    // the control 8pt taller than the layout the reader catalogue was built
+    // against, which overflowed the chapter search field by 12px on a
+    // large-text, small-keyboard viewport.
     var height = 46.0;
     final availableLabelWidth = math.max(12.0, cellWidth - 16.0);
     for (final label in labels) {
@@ -555,7 +560,7 @@ class AppGlassSegments<T extends Object> extends StatelessWidget {
         textDirection: textDirection,
         maxLines: 2,
       )..layout(maxWidth: availableLabelWidth);
-      height = math.max(height, painter.height + 20.0);
+        height = math.max(height, painter.height + 12.0);
       painter.dispose();
     }
     final result = (height: height, overflow: false);

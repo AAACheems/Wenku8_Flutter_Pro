@@ -1058,6 +1058,7 @@ class _CloudBookshelfPageState extends State<CloudBookshelfPage> {
                           width: 44,
                           height: 62,
                           heroTag: coverTag,
+                          printArtworkText: false,
                         ),
                         const SizedBox(width: 14),
                         Expanded(

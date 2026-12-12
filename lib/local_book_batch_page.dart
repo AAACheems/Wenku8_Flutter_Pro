@@ -204,7 +204,12 @@ class _LocalBookBatchPageState extends State<LocalBookBatchPage> {
                                 onTap: _busy ? null : () => _toggle(book.id),
                                 child: Row(
                                   children: [
-                                    NovelCover(book, width: 40, height: 56),
+                                    NovelCover(
+                                      book,
+                                      width: 40,
+                                      height: 56,
+                                      printArtworkText: false,
+                                    ),
                                     const SizedBox(width: 12),
                                     Expanded(child: _BookLabel(book)),
                                     const SizedBox(width: 8),
