@@ -13,7 +13,10 @@ const officialUpdateRepository = 'mikufoxxx/Wenku8_Flutter';
 const updateMirrorOrigin = 'https://git.3952039.xyz';
 const updateRepository = String.fromEnvironment(
   'UPDATE_REPOSITORY',
-  defaultValue: officialUpdateRepository,
+  // This repository is the app's own update source. The upstream mirror path
+  // below only activates when a build explicitly targets the upstream
+  // repository, which this branch no longer does by default.
+  defaultValue: 'AAACheems/Wenku8_Flutter_Pro',
 );
 const currentAppVersion = '0.4.1';
 const currentAppBuild = 88;

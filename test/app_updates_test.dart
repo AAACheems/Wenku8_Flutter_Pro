@@ -819,17 +819,17 @@ void main() {
     },
   );
   test(
-    'official app always chooses mirror-first without a user channel preference',
+    'this repository talks to GitHub directly and never the upstream mirror',
     () async {
       final service = AppUpdates(preferences: updates.preferences);
       addTearDown(service.dispose);
-      expect(service.source, isA<MirrorFirstUpdateSource>());
-      expect(service.projectPage.host, 'git.3952039.xyz');
-      expect(service.releasePage.host, 'git.3952039.xyz');
+      expect(service.source, isA<GithubUpdateSource>());
+      expect(service.projectPage.host, 'github.com');
+      expect(service.releasePage.host, 'github.com');
       await updates.preferences.setString('appUpdateChannel', 'github');
       final restarted = AppUpdates(preferences: updates.preferences);
       addTearDown(restarted.dispose);
-      expect(restarted.source, isA<MirrorFirstUpdateSource>());
+      expect(restarted.source, isA<GithubUpdateSource>());
     },
   );
 
@@ -1006,15 +1006,15 @@ void main() {
     },
   );
   test(
-    'project/download entry opens the mirror first and falls back without a source picker',
+    'project/download entry opens GitHub directly without probing the mirror',
     () async {
       final client = _Client([_Reply(200, []), _Reply(503, [])]);
       await HttpOverrides.runZoned(() async {
         await updates.openProjectPage();
-        expect(platform.opened.last.host, 'git.3952039.xyz');
+        expect(platform.opened.last.host, 'github.com');
         await updates.openProjectPage(showRelease: true);
         expect(platform.opened.last.host, 'github.com');
-        expect(client.urls, hasLength(2));
+        expect(client.urls, isEmpty);
       }, createHttpClient: (_) => client);
     },
   );
