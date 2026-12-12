@@ -83,5 +83,3 @@ cd android
 ### 更新链路回归
 
 `flutter test test/app_updates_test.dart test/app_update_prompt_test.dart test/release_highlights_test.dart` 覆盖并发排除、版本／附件绑定、不可变文件路径、安装授权和失败重试，以及本版说明优先展示、分页完成记忆与新构建再次展示。
-
-真机测试使用独立的 `.render_probe` 包，不覆盖正式版。`tools/create_update_fixtures.py --sdk "$ANDROID_HOME" --output build/update-fixtures` 可生成调试签名的微型 APK；将输出放入测试包的 `files/update-fixtures/` 后，以 `fixture=update` 运行 `SessionFixtureInstrumentation`，核对真实包解析与 FileProvider 读取的版本。`integration_test/update_install_probe.dart` 可作为 debug 入口构建（版本覆盖为 `0.3.3+35`），通过真实的更新页操作完成 `0.3.4+36` 安装验证。该入口只接受隔离测试包；正式构建仍使用 `lib/main.dart`。

@@ -132,4 +132,3 @@ key.properties
 !/tools/test_verify_apk_runtime.py
 !/tools/provision_api_runtime.py
 !/tools/test_provision_api_runtime.py
-!/tools/create_update_fixtures.py

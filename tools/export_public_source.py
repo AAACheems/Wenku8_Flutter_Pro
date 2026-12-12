@@ -14,7 +14,6 @@ FILES = (
     "tools/check_public_source.py", "tools/test_public_source_policy.py",
     "tools/verify_apk_runtime.py", "tools/test_verify_apk_runtime.py",
     "tools/provision_api_runtime.py", "tools/test_provision_api_runtime.py",
-    "tools/create_update_fixtures.py",
 )
 DIRECTORIES = ("lib", "assets", "shaders", "test", "integration_test", "android", "ios", "docs/images", "third_party/libmobi")
 PRIVATE_NAMES = {
