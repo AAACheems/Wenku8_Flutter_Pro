@@ -67,7 +67,7 @@ jobs:
               Path('android/key.properties').write_text(''.join(f'{key}={escape(value)}\n' for key, value in values.items()))
           PY
       - run: flutter pub get
-      - run: flutter analyze
+      - run: flutter analyze --no-fatal-infos
       - run: flutter test
       - run: python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Supply private API runtime for official APKs

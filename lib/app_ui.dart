@@ -913,7 +913,7 @@ class _LiquidGlassState extends State<LiquidGlass> {
           ? Duration.zero
           : _pressed
           ? NovelMotion.contact
-          : NovelMotion.micro,
+          : NovelMotion.enter,
       curve: _pressed ? NovelMotion.ease : NovelMotion.settle,
       child: shadowAlpha > 0
           // Painted AFTER the glass, strictly outside its even-odd silhouette,
@@ -1391,7 +1391,7 @@ class _ContentPanelState extends State<ContentPanel> {
           ? Duration.zero
           : pressed
           ? NovelMotion.contact
-          : NovelMotion.micro,
+          : NovelMotion.enter,
       curve: pressed ? NovelMotion.ease : NovelMotion.settle,
       child: panel,
     );
@@ -1423,7 +1423,7 @@ class _JellyTapSurfaceState extends State<JellyTapSurface> {
           ? Duration.zero
           : _pressed
           ? NovelMotion.contact
-          : NovelMotion.micro,
+          : NovelMotion.enter,
       curve: _pressed ? NovelMotion.ease : NovelMotion.settle,
       child: Material(
         color: Colors.transparent,
