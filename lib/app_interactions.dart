@@ -247,7 +247,7 @@ class _NovelFeedbackNoticeState extends State<NovelFeedbackNotice>
     // actions comfortable reading time beyond the 420ms enter reveal.
     final milliseconds = widget.duration?.inMilliseconds ??
         (widget.onAction == null
-            ? (1600 + widget.message.runes.length * 45).clamp(2400, 4200)
+            ? (480 + widget.message.runes.length * 28).clamp(900, 2200)
             : (widget.message.runes.length / 18).ceil().clamp(4, 7) * 1000);
     _remaining = Duration(
       milliseconds: MediaQuery.accessibleNavigationOf(context)
@@ -390,9 +390,8 @@ class _NovelFeedbackNoticeState extends State<NovelFeedbackNotice>
                 child: LiquidGlass(
                   key: const ValueKey('novel-feedback-surface'),
                   radius: 24,
-                  elevated: true,
+                  elevated: false,
                   blur: GlassAppearance.of(context).blur,
-                  tintOpacity: math.max(GlassAppearance.of(context).opacity, .72),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 11,

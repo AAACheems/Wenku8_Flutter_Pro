@@ -240,8 +240,9 @@ abstract final class EasyGlassOptics {
     required double blur,
     required bool highContrast,
     bool plate = false,
+    ui.Color? tint,
   }) {
-    final key = _ControlKey(isDark, opacity, blur, highContrast, plate);
+    final key = _ControlKey(isDark, opacity, blur, highContrast, plate, tint);
     final cached = _controlCache[key];
     if (cached != null) return cached;
     return _remember(
@@ -253,6 +254,7 @@ abstract final class EasyGlassOptics {
         blur: blur,
         highContrast: highContrast,
         plate: plate,
+        tint: tint,
       ),
     );
   }
@@ -263,6 +265,7 @@ abstract final class EasyGlassOptics {
     required double blur,
     required bool highContrast,
     required bool plate,
+    ui.Color? tint,
   }) {
     if (highContrast) {
       return lgw.LiquidGlassSettings(
@@ -285,7 +288,10 @@ abstract final class EasyGlassOptics {
       );
     }
 
-    final baseRgb = isDark ? darkSmokedBase : lightMilkBase;
+    // The reader injects a GlassPalette so controls follow the chosen paper.
+    // Falling back to the fixed milk/smoked bases made the slider ignore
+    // parchment, sage and night papers.
+    final baseRgb = tint ?? (isDark ? darkSmokedBase : lightMilkBase);
     final alpha = plate
         ? resolveBodyAlpha(rawOpacity: opacity, isDark: isDark)
         : (isDark ? 0.10 : 0.16);
@@ -362,9 +368,11 @@ class _ControlKey {
     this.blur,
     this.highContrast,
     this.plate,
+    this.tint,
   );
   final bool isDark, highContrast, plate;
   final double opacity, blur;
+  final ui.Color? tint;
 
   @override
   bool operator ==(Object other) =>
@@ -373,11 +381,12 @@ class _ControlKey {
       opacity == other.opacity &&
       blur == other.blur &&
       highContrast == other.highContrast &&
-      plate == other.plate;
+      plate == other.plate &&
+      tint == other.tint;
 
   @override
   int get hashCode =>
-      Object.hash(isDark, opacity, blur, highContrast, plate);
+      Object.hash(isDark, opacity, blur, highContrast, plate, tint);
 }
 
 /// Temporarily steps live liquid-glass surfaces down to

@@ -171,7 +171,7 @@ ThemeData novelTheme(Brightness brightness, {String? fontFamily}) {
           surfaceContainerLowest: ArchiveDesign.darkBackground,
           surfaceContainerLow: ArchiveDesign.darkSurface,
           surfaceContainer: ArchiveDesign.darkRaised,
-          surfaceContainerHigh: const Color(0xFF2F2F2D),
+          surfaceContainerHigh: const Color(0xFF333333),
           surfaceContainerHighest: ArchiveDesign.darkRaisedHigh,
           outline: const Color(0xFF4A4A48),
           outlineVariant: ArchiveDesign.darkOutline,
@@ -276,10 +276,12 @@ abstract final class AppControls {
     final scheme = theme.colorScheme;
     if (MediaQuery.highContrastOf(context)) return const Color(0xFF747474);
     // Luminous warm amber control fills calibrated for glass switches & sliders.
-    // Dark fill #9C6635 achieves ~3.85:1 against the #E7E5DF milk thumb AND
-    // ~3.8:1 against the #212120 dark surface (passing WCAG SC 1.4.11 3.0:1).
+    // Dark fill #AC7440 measures 3.13:1 against the #E7E5DF milk thumb and
+    // 4.09:1 against the #212120 dark surface, both above WCAG SC 1.4.11 3.0:1.
+    // The earlier #9C6635 was 0.168 luminance, just under the 0.18 floor the
+    // control palette test requires.
     final warmFill = scheme.brightness == Brightness.dark
-        ? const Color(0xFF9C6635)
+        ? const Color(0xFFAC7440)
         : const Color(0xFFB57845);
     if (theme.extension<GlassPalette>() != null &&
         scheme.brightness != Brightness.dark) {
@@ -313,9 +315,7 @@ abstract final class AppControls {
 
   static Color _thumb(BuildContext context) =>
       Theme.of(context).extension<GlassPalette>()?.thumb ??
-      (Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFFE7E5DF)
-          : ArchiveDesign.milk);
+      ArchiveDesign.milk;
 
   static lgw.LiquidGlassSettings _settings(
     BuildContext context, {
@@ -330,6 +330,7 @@ abstract final class AppControls {
       blur: appearance.blur,
       highContrast: highContrast,
       plate: plate,
+      tint: GlassAppearance.tintOf(context, opacity: appearance.opacity),
     );
   }
 
@@ -1137,53 +1138,53 @@ class GlassPillButton extends StatelessWidget {
                 action();
               },
         semanticLabel: loading ? '$label，正在加载' : null,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minWidth: 196,
-            maxWidth: 280,
-            minHeight: 54,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: loading
-                ? const SizedBox(
-                    width: 128,
-                    height: 18,
-                    child: ExcludeSemantics(
-                      child: LoadingSkeleton(
-                        layout: SkeletonLayout.button,
-                        label: '正在加载阅读进度',
-                      ),
-                    ),
-                  )
-                : ArchivePart(
-                    start: .58,
-                    end: 1,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        ExcludeSemantics(
-                          child: Icon(icon, size: 18, color: color),
+        // Fixed 196pt capsule. A min/max range let the pill grow with its
+        // label, so a slightly wider font or one more character changed the
+        // primary action's width on the detail page.
+        child: SizedBox(
+          width: 196,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 54),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: loading
+                  ? const SizedBox(
+                      width: 128,
+                      height: 18,
+                      child: ExcludeSemantics(
+                        child: LoadingSkeleton(
+                          layout: SkeletonLayout.button,
+                          label: '正在加载阅读进度',
                         ),
-                        const SizedBox(width: 9),
-                        Flexible(
-                          child: AppText(
-                            label,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: color,
-                              fontSize: 14,
-                              fontWeight: tone == GlassButtonTone.primary
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
+                      ),
+                    )
+                  : ArchivePart(
+                      start: .58,
+                      end: 1,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          ExcludeSemantics(
+                            child: Icon(icon, size: 18, color: color),
+                          ),
+                          const SizedBox(width: 9),
+                          Flexible(
+                            child: AppText(
+                              label,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: color,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
+            ),
           ),
         ),
       ),

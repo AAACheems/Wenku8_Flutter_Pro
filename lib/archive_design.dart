@@ -12,11 +12,14 @@ abstract final class ArchiveDesign {
   static const background = Color(0xFFF4F3EF);
   static const surface = Color(0xFFFDFCFA);
   static const milk = Color(0xFFFEFDF8);
-  static const darkBackground = Color(0xFF171716);
-  static const darkSurface = Color(0xFF212120);
-  static const darkRaised = Color(0xFF2A2A28);
-  static const darkRaisedHigh = Color(0xFF343432);
-  static const darkOutline = Color(0xFF343432);
+  // Neutral charcoal. The glass migration warmed these by one step in blue,
+  // which broke the neutral-rgb contract dark_palette_test asserts and left
+  // the dark surfaces reading slightly tinted next to pure grey content.
+  static const darkBackground = Color(0xFF191919);
+  static const darkSurface = Color(0xFF242424);
+  static const darkRaised = Color(0xFF2D2D2D);
+  static const darkRaisedHigh = Color(0xFF3A3A3A);
+  static const darkOutline = Color(0xFF3C3C3C);
   static const darkInk = Color(0xFFF2F2F2);
   static const darkMuted = Color(0xFFB7B7B7);
   static const darkMilk = Color(0xFFF6F6F6);
